@@ -31,7 +31,7 @@ describe("navigation model", () => {
   it("handles no matches", () => expect(destinations("mango")).toEqual([]));
   it("labels unimplemented modules as planned", () => {
     const live = nav.filter((n) => n.status === "live").map((n) => n.key);
-    expect(live).toEqual(["dashboard", "crm"]);
+    expect(live).toEqual(["dashboard", "crm", "projects", "workspace"]);
     expect(nav.find((n) => n.key === "accounts")?.status).toBe("planned");
   });
   it("resolves the current module from the path", () => {

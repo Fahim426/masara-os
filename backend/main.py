@@ -23,6 +23,7 @@ from .security import (
 )
 from .dashboard import snapshot
 from .crm import router as crm_router, overview as crm_overview
+from .projects import router as projects_router, overview as projects_overview
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
@@ -188,8 +189,14 @@ def dashboard(request: Request, days: int = 30, db=Depends(database)):
         raise HTTPException(403, "Founder access required")
     data = snapshot(db)
     crm = crm_overview(db, user["id"], days)
+    delivery = projects_overview(db, user["id"]) if user["founder"] else None
     data.update(
-        crm=crm, leads=crm["active"], pipeline=crm["pipeline"], activity=crm["activity"]
+        crm=crm,
+        leads=crm["active"],
+        pipeline=crm["pipeline"],
+        activity=crm["activity"],
+        # Phase 3: live project figures replace the former demonstration rows.
+        delivery=delivery,
     )
     db.commit()
     return data
@@ -211,6 +218,7 @@ def post_journal(journal_id: str, request: Request, db=Depends(database)):
 
 app.include_router(api)
 app.include_router(crm_router)
+app.include_router(projects_router)
 dist = ROOT / "frontend" / "dist"
 for folder in ("assets", "brand"):
     app.mount("/admin/" + folder, StaticFiles(directory=dist / folder, check_dir=False))

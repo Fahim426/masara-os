@@ -106,6 +106,24 @@ Paths below use `/api/erp/v1/crm/`. All four local founders have company-wide CR
 | `duplicates` | Possible duplicate leads (blocking unless a reason is given) and existing clients with matching name, email or phone (informational) |
 | `activity`, `activity.csv`, `clients.csv` | Paged company activity with actor and record names, and formula-protected exports of the activity record and client directory |
 
-`/api/erp/v1/dashboard?days=` returns the same CRM overview plus the labelled demonstration finance snapshot. Follow-up lists include the linked lead/client and owner names. Stage-change events store `{from, to, reason}`.
+`/api/erp/v1/dashboard?days=` returns the same CRM overview, live `delivery` figures (Phase 3) and the labelled demonstration finance snapshot. Follow-up lists include the linked lead/client and owner names. Stage-change events store `{from, to, reason}`.
 
 Collections accept `page` and `size` (maximum 100). The lead list and export share filters. CRM writes and their audit events commit together. The lock serializes sales commands for this four-founder local workload.
+
+## Implemented local projects contract (Phase 3)
+
+Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-only access, session, exact origin and CSRF, a UUID `Idempotency-Key` on creates, a `version` on project and task edits (HTTP 409 when stale) and one serialized write lock. Writes and their `project_events` rows commit together. Archived projects refuse writes. Metric definitions are in the [Phase 3 report](PHASE_3_COMPLETION.md#metric-definitions).
+
+| Resource | Operations |
+|---|---|
+| `""`, `/{id}`, `/projects.csv` | List (status or `open`, owner, client, member, `q`, archived, paging), create, read the profile (members, milestones, status counts, meetings, files, timeline, profitability preparation, time by member), patch (fields, status, archive) and export |
+| `/{id}/members`, `/{id}/members/{user}` | Add a founder; remove one (refused for the lead or anyone with open tasks) |
+| `/{id}/milestones`, `/milestones/{id}` | Add; rename, re-date, complete or reopen |
+| `/tasks`, `/tasks/{id}`, `/tasks/{id}/comments`, `/tasks.csv` | List (project, assignee, status, state `open\|overdue\|today\|week\|done\|all`, `q`, `top`, up to 300 per page), create (subtasks one level deep; assignee must be a member), read with subtasks, comments and files, patch, comment, export |
+| `/files?project_id&task_id`, `/files/{id}` | Private upload (same type, size, signature and scan rules as CRM) and download |
+| `/updates?day`, `/updates/mine`, `PUT /updates/{day}` | Team updates for a day, your recent updates, upsert yours for today or yesterday |
+| `/time?week`, `POST /time`, `DELETE /time/{id}` | Your week's entries; log minutes for a project you belong to (today back to 30 days); remove your own |
+| `/activity`, `/overview`, `/search?q` | Paged delivery history, your workspace figures and reminders, project and task search |
+| `/reports/weekly?start`, `/reports/weekly.csv` | Per-founder and per-project figures for a Monday-to-Sunday week, and its export |
+
+CRM meetings accept an optional `project_id` for internal meetings. Planned budgets are returned as planning data only and never contribute to revenue, expense or profit figures.

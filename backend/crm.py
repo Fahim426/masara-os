@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, case, or_, select, func, update
 from sqlalchemy.orm import Session
-from migrations.crm_v4 import (
+from migrations.runtime_v5 import (
     leads,
     clients,
     contacts,
@@ -215,6 +215,16 @@ def optional_parent(db, lead_id, client_id):
     if lead_id or client_id:
         return parent(db, lead_id, client_id)
     return {"lead_id": None, "client_id": None}
+
+
+def project_link(db, project_id):
+    """Internal meetings may belong to a live project (Phase 3)."""
+    if project_id:
+        from migrations.runtime_v5 import projects
+
+        p = one(db, projects, project_id)
+        if p["archived"]:
+            fail(409, "This project is archived")
 
 
 def add_followup(db, u, subject, due, owner_id, p, **links):
@@ -840,6 +850,7 @@ def meeting(b: m.Meeting, request: Request, ctx=Depends(access)):
     def add():
         p = optional_parent(db, b.lead_id, b.client_id)
         uid = owner(db, b.owner_id or u["id"])
+        project_link(db, b.project_id)
         i = insert(
             db,
             meetings,
@@ -848,7 +859,12 @@ def meeting(b: m.Meeting, request: Request, ctx=Depends(access)):
             at=b.at.astimezone(UTC).replace(tzinfo=None),
             **b.model_dump(exclude={"at", "lead_id", "client_id", "owner_id"}),
         )
-        event(db, u, "meeting.recorded", b.summary, **p)
+        if p["lead_id"] or p["client_id"] or not b.project_id:
+            event(db, u, "meeting.recorded", b.summary, **p)
+        if b.project_id:
+            from .projects import pevent
+
+            pevent(db, u, b.project_id, "meeting.recorded", b.summary)
         if b.deadline:
             add_followup(
                 db, u, (b.actions or b.summary)[:500], b.deadline, uid, p, meeting_id=i
@@ -1420,6 +1436,7 @@ def revise_meeting(i: int, b: m.Meeting, request: Request, ctx=Depends(access)):
         fail(409, "Meeting changed. Refresh before saving.")
     p = optional_parent(db, old["lead_id"], old["client_id"])
     uid = owner(db, b.owner_id or old["owner_id"])
+    project_link(db, b.project_id)
     db.execute(
         meetings.update()
         .where(meetings.c.id == i)

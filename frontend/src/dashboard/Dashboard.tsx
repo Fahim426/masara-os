@@ -402,8 +402,17 @@ export function Dashboard() {
           <div className="dash-row">
             <Card
               title="Active projects"
-              sub={d ? d.projects + " active · sample delivery data" : ""}
-              badge={<Badge kind="demo">Demo data</Badge>}
+              sub={
+                d?.delivery
+                  ? d.delivery.active_projects +
+                    " active · " +
+                    d.delivery.open_tasks +
+                    " open tasks · " +
+                    d.delivery.overdue_tasks +
+                    " overdue"
+                  : ""
+              }
+              badge={<Badge kind="live">Live</Badge>}
               action={
                 <Link href="/admin/projects" className="textlink">
                   Projects <ArrowRight size={14} />
@@ -412,6 +421,11 @@ export function Dashboard() {
             >
               {!d ? (
                 <Skeleton className="list" />
+              ) : !d.delivery || !d.delivery.projects.length ? (
+                <Empty
+                  title="No active projects"
+                  text="Projects created from CRM clients appear here with live task progress."
+                />
               ) : (
                 <div className="table-scroll">
                   <table className="data compact">
@@ -420,18 +434,18 @@ export function Dashboard() {
                         <th>Project</th>
                         <th className="hide-sm">Client</th>
                         <th>Progress</th>
-                        <th>Status</th>
+                        <th>Health</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {d.project_list.map((p) => (
-                        <tr key={p.name}>
+                      {d.delivery.projects.slice(0, 6).map((p) => (
+                        <tr key={p.id}>
                           <td>
-                            <span className="with-icon">
+                            <Link href={"/admin/projects?project=" + p.id} className="with-icon">
                               <FolderKanban size={16} aria-hidden /> <b>{p.name}</b>
-                            </span>
+                            </Link>
                           </td>
-                          <td className="hide-sm">{p.client}</td>
+                          <td className="hide-sm">{p.client_name}</td>
                           <td>
                             <span className="progress" aria-label={p.progress + "% complete"}>
                               <i style={{ width: p.progress + "%" }} />
@@ -439,8 +453,17 @@ export function Dashboard() {
                             <small>{p.progress}%</small>
                           </td>
                           <td>
-                            <span className={"status " + (p.status === "On track" ? "ok" : "warn")}>
-                              {p.status}
+                            <span
+                              className={
+                                "status " +
+                                (p.health === "On track" || p.health === "Completed"
+                                  ? "ok"
+                                  : p.health === "Overdue"
+                                    ? "bad"
+                                    : "warn")
+                              }
+                            >
+                              {p.health}
                             </span>
                           </td>
                         </tr>
@@ -521,7 +544,7 @@ export function Dashboard() {
           <Card title="Quick actions">
             <div className="quick-grid">
               {createActions
-                .filter((a) => a.label !== "New enquiry" && a.label !== "New project")
+                .filter((a) => a.label !== "New enquiry" && a.label !== "New task")
                 .map((a) =>
                   a.href ? (
                     <Link key={a.label} href={a.href} className="quick">

@@ -1,6 +1,6 @@
 # MASARA OS · Local founder workspace
 
-Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Finance and project cards use labeled June 2026 demonstration data. Sign in using the generated password for one of the four synthetic founders in [.local/private/development-founders.json](.local/private/development-founders.json). The file is generated per installation, restricted to the Windows account running setup and excluded from source control. Browser automation uses a separate set of passwords.
+Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project and task figures are live. Finance cards use labeled June 2026 demonstration data. Sign in using the generated password for one of the four synthetic founders in [.local/private/development-founders.json](.local/private/development-founders.json). The file is generated per installation, restricted to the Windows account running setup and excluded from source control. Browser automation uses a separate set of passwords.
 
 | Synthetic account | Authority |
 |---|---|
@@ -42,7 +42,7 @@ Rebuild with `npm.cmd run build` in `frontend` after editing UI sources. The HTT
 
 Private MySQL listens on `127.0.0.1:33317`. The development and test schemas are `masara_phase1_development` and `masara_phase1_test`. Each has distinct runtime and migration credentials. Configuration rejects other environment names, takes no external database URL and fixes the host and port. Runtime credentials can read user metadata and append audit events. They cannot update user privileges, change the finance seat or alter audit history.
 
-For migration-only setup from the repository root run `.venv\Scripts\python.exe scripts/local.py`. It starts/checks the dedicated MySQL instance, upgrades each schema to Alembic head, applies grants and seeds only empty user sets. To inspect a single schema:
+For migration-only setup from the repository root run `.venv\Scripts\python.exe scripts/local.py`. It starts/checks the dedicated MySQL instance, upgrades each schema to Alembic head, applies grants and seeds only empty user sets. To upgrade schemas and reapply grants without resetting the `.local/private` ACL, run `.venv\Scripts\python.exe scripts/local.py migrate`. Take a dump first; see the phase reports for the backup pattern. To inspect a single schema:
 
 ```powershell
 $env:MASARA_ENV = 'development'
@@ -79,4 +79,4 @@ npm.cmd run e2e
 Pop-Location
 ```
 
-The browser suite writes the desktop, tablet, mobile and dark-mode captures to [Phase 2 screenshots](docs/screenshots/phase2/). Open [CRM and sales](https://127.0.0.1:8443/admin/crm) after signing in. The [Phase 2 report](docs/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.
+The browser suite writes the desktop, tablet, mobile and dark-mode captures to [Phase 2 screenshots](docs/screenshots/phase2/) and [Phase 3 screenshots](docs/screenshots/phase3/). After signing in, open [CRM and sales](https://127.0.0.1:8443/admin/crm), [Projects](https://127.0.0.1:8443/admin/projects) or [My Workspace](https://127.0.0.1:8443/admin/workspace). The [Phase 3 report](docs/PHASE_3_COMPLETION.md) records the delivery features, migration 0005, verification and limitations. The [Phase 2 report](docs/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.

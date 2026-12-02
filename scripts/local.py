@@ -144,8 +144,8 @@ def ensure_mysql(config):
     raise RuntimeError("Dedicated MySQL failed to start. See .local/mysql.log")
 
 
-def setup():
-    config = prepare()
+def setup(config=None):
+    config = config or prepare()
     with ensure_mysql(config) as conn, conn.cursor() as c:
         for env in ("development", "test"):
             runtime = "runtime_" + env
@@ -192,8 +192,20 @@ def setup():
                         "enquiries",
                         "meetings",
                         "followups",
+                        # Phase 3. Projects, milestones and tasks are archived, never deleted.
+                        "projects",
+                        "milestones",
+                        "tasks",
+                        "daily_updates",
                     )
                 },
+                # Membership can be withdrawn and a founder may remove their own time entry.
+                "project_members": "SELECT,INSERT,UPDATE,DELETE",
+                "time_entries": "SELECT,INSERT,DELETE",
+                # Comments, project history and files are append-only.
+                "task_comments": "SELECT,INSERT",
+                "project_events": "SELECT,INSERT",
+                "project_files": "SELECT,INSERT",
             }.items():
                 c.execute(
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",
@@ -212,5 +224,9 @@ if __name__ == "__main__":
         config = json.loads((PRIVATE / "config.json").read_text())
         with db_connect(config) as conn, conn.cursor() as c:
             c.execute("SHUTDOWN")
+    elif sys.argv[1:] == ["migrate"]:
+        # Upgrade schemas and refresh grants without re-applying the private-folder ACL
+        # (use when the folder's permissions are already managed by the workspace owner).
+        setup(json.loads((PRIVATE / "config.json").read_text()))
     else:
         setup()

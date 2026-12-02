@@ -229,3 +229,21 @@ Every table has a stable primary key (proposed BIGINT, with separate opaque publ
 ## Implemented local CRM schema (revisions 0003–0004)
 
 Revision 0003 created `parties`, `contacts`, `leads`, `enquiries`, `meetings`, `followups`, `crm_events`, `crm_files`, `crm_commands` and the `crm_lock` serialization row from the frozen `migrations/crm_v3.py` snapshot. Revision 0004 is additive. It adds `leads.stage_changed_at` (backfilled, NOT NULL), `leads.won_at` and `leads.lost_at` (backfilled from the event history), `parties.website`, `parties.country` and `contacts.title`. It also adds the indexes `ix_leads_owner_stage`, `ix_leads_created`, `ix_followups_owner_done_due`, `ix_crm_events_at`, `ix_parties_email` and `ix_parties_phone`. Runtime code uses `migrations/crm_v4.py`, which copies the frozen v3 tables and appends the 0004 columns. Money uses DECIMAL(16,2). Downgrades are refused until an archival migration exists.
+
+## Implemented local delivery schema (revision 0005)
+
+Revision 0005 is additive and was applied after logical dumps of both schemas. It creates, from the frozen `migrations/projects_v5.py` snapshot:
+
+| Table | Implemented fields and rules |
+|---|---|
+| `projects` | Name, client (`parties`), optional lead (`leads`), owner (`users`), status (Planning, Active, On hold, Completed, Cancelled), priority, start and due dates, planned budget DECIMAL(16,2), estimated hours, description, archived, version, timestamps. Reference `PR-000001` is derived from the id. |
+| `project_members` | Project, user, role; unique (project, user). The owner is always a member. |
+| `milestones` | Project, name, due date, done and completion time. |
+| `tasks` | Project, optional parent task (one level), milestone and assignee, title, details, status (To do, In progress, Blocked, Review, Done), priority, due date, estimate, completion time, archived, version. Reference `TK-000001`. |
+| `task_comments` | Task, author, body, time. Append-only for the runtime user. |
+| `daily_updates` | User, day, completed, tomorrow, blockers, timestamps; unique (user, day). Company-level rather than per project. |
+| `time_entries` | User, project, optional task, day, minutes with a CHECK of 1–1440, note. |
+| `project_events` | Append-only project history: actor, kind, optional task, JSON detail, time. |
+| `project_files` | Project, optional task, name, type, size, MEDIUMBLOB content, uploader. Append-only. |
+
+It also adds `meetings.project_id` (nullable, indexed `ix_meetings_project_id`, foreign key `fk_meetings_project`) so internal meetings reuse CRM meeting records. Runtime code imports `migrations/runtime_v5.py`, which combines the v4 CRM tables with these. Runtime grants are least privilege: no DELETE except team membership and a founder's own time entries. Downgrades are refused until an archival migration exists. Milestones and tasks carry a `position` for ordering, and projects check non-negative budgets. This simplifies the planned delivery design above: daily updates are per founder rather than per project, and time entries record minutes rather than start and end times.

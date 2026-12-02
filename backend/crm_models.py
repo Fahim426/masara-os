@@ -158,6 +158,7 @@ class Enquiry(Parent):
 
 class Meeting(Parent):
     at: datetime
+    project_id: int | None = None
     participants: Annotated[str, Field(max_length=500)] = ""
     summary: Annotated[str, Field(min_length=1, max_length=2000)]
     decisions: Notes = ""

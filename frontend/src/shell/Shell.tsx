@@ -40,6 +40,7 @@ import {
   MessageSquareText,
   TriangleAlert,
   ArrowRight,
+  ListPlus,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -64,6 +65,7 @@ import {
 import { Link, navigate, useLocation } from "./router";
 import { Menu } from "./Menu";
 import { Sessions } from "../Sessions";
+import { call, projectLink, type Delivery } from "../projects/api";
 
 export const icons: Record<string, LucideIcon> = {
   dashboard: House,
@@ -84,6 +86,8 @@ interface ShellState {
   dark: boolean;
   setDark: (v: boolean) => void;
   crm?: Summary;
+  /** Live project figures for the signed-in founder (undefined while loading or when not permitted). */
+  delivery?: Delivery;
   refreshCrm: () => void;
   openSessions: () => void;
 }
@@ -97,10 +101,11 @@ export function useShell() {
 /** Live create actions route into the CRM editor; others are labelled planned. */
 // Inside CRM the create dialog opens over the current view or record, so cancelling returns there.
 function createHref(href: string) {
-  if (!location.pathname.startsWith("/admin/crm")) return href;
+  const target = new URL(href, location.origin);
+  if (location.pathname !== target.pathname) return href;
   const params = new URLSearchParams(location.search);
-  params.set("create", new URL(href, location.origin).searchParams.get("create") ?? "");
-  return "/admin/crm?" + params;
+  params.set("create", target.searchParams.get("create") ?? "");
+  return target.pathname + "?" + params;
 }
 
 export const createActions: {
@@ -127,7 +132,8 @@ export const createActions: {
     href: "/admin/crm?create=followup",
   },
   { label: "New quotation", icon: FileText, planned: "Quotations increment" },
-  { label: "New project", icon: FolderKanban, planned: "Phase 3" },
+  { label: "New project", icon: FolderKanban, href: "/admin/projects?create=project" },
+  { label: "New task", icon: ListPlus, href: "/admin/projects?create=task" },
   { label: "Submit expense", icon: Receipt, planned: "Phase 5" },
 ];
 
@@ -336,10 +342,14 @@ function Palette({ close, user }: { close: () => void; user: User }) {
     }
     setState("loading");
     const t = setTimeout(() => {
-      request<{ items: Row[] }>("search?q=" + encodeURIComponent(q.trim()), user)
-        .then((r) => {
+      const term = encodeURIComponent(q.trim());
+      Promise.all([
+        request<{ items: Row[] }>("search?q=" + term, user),
+        call<{ items: Row[] }>("/search?q=" + term, user).catch(() => ({ items: [] as Row[] })),
+      ])
+        .then(([crmHits, work]) => {
           if (!live) return;
-          setRecords(r.items);
+          setRecords([...crmHits.items, ...work.items]);
           setState("idle");
         })
         .catch(() => live && setState("error"));
@@ -366,12 +376,25 @@ function Palette({ close, user }: { close: () => void; user: User }) {
       href: p.href,
       hint: p.hint === "planned" ? "Planned module" : p.hint === "live" ? "Go to" : p.hint === "partial" ? "Go to" : p.hint,
     })),
-    ...records.map((r) => ({
-      key: text(r, "kind") + r.id,
-      label: text(r, "name"),
-      href: recordLink(text(r, "kind"), r.id),
-      hint: text(r, "kind") === "lead" ? "Lead" : "Client",
-    })),
+    ...records.map((r) => {
+      const kind = text(r, "kind");
+      return {
+        key: kind + r.id,
+        label: text(r, "name"),
+        href:
+          kind === "project"
+            ? projectLink(r.id)
+            : kind === "task"
+              ? projectLink(Number(r.project_id), "tasks") + "&task=" + r.id
+              : recordLink(kind, r.id),
+        hint:
+          kind === "lead"
+            ? "Lead"
+            : kind === "client"
+              ? "Client"
+              : (kind === "project" ? "Project · " : "Task · ") + text(r, "hint"),
+      };
+    }),
   ];
   const go = (href: string) => {
     close();
@@ -388,7 +411,7 @@ function Palette({ close, user }: { close: () => void; user: User }) {
           aria-controls="palette-results"
           aria-activedescendant={results[cursor] ? "pr-" + cursor : undefined}
           aria-label="Search workspace"
-          placeholder="Search modules, leads, clients, email or phone…"
+          placeholder="Search modules, leads, clients, projects or tasks…"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -428,26 +451,63 @@ function Palette({ close, user }: { close: () => void; user: User }) {
       </ul>
       <p className="palette-foot" aria-live="polite">
         {state === "loading"
-          ? "Searching CRM records…"
+          ? "Searching records…"
           : state === "error"
-            ? "CRM search is unavailable. Retry in a moment."
+            ? "Search is unavailable. Retry in a moment."
             : !results.length
-              ? "No matching modules or CRM records."
-              : "↑ ↓ to move · Enter to open · searches leads and clients by name, contact, email and phone"}
+              ? "No matching modules or records."
+              : "↑ ↓ to move · Enter to open · searches leads, clients, projects and tasks"}
       </p>
     </div>
   );
 }
 
-function Notifications({ crm }: { crm?: Summary }) {
+function Notifications({ crm, delivery }: { crm?: Summary; delivery?: Delivery }) {
   const items = crm?.reminders || [];
+  const work = delivery?.reminders || [];
   const today = dubaiToday();
   return (
     <div className="notices">
       <p className="muted">
-        Your CRM follow-ups that are overdue or due within seven days. Reminders
-        are internal and never sent outside MASARA OS.
+        Overdue items, CRM follow-ups and milestones due within seven days, and
+        your tasks due within two days. Reminders are internal and never sent
+        outside MASARA OS.
       </p>
+      {work.length > 0 && (
+        <>
+          <h3 className="sub-head">Tasks and milestones</h3>
+          <ul aria-label="Task and milestone reminders">
+            {work.map((r) => {
+              const late = !!r.due && r.due < today;
+              return (
+                <li key={r.kind + r.id}>
+                  <Link
+                    href={
+                      r.kind === "task"
+                        ? projectLink(r.project_id, "tasks") + "&task=" + r.id
+                        : projectLink(r.project_id)
+                    }
+                  >
+                    <span className={"dot " + (late ? "late" : "")} aria-hidden />
+                    <span>
+                      <b>{r.title}</b>
+                      <small>
+                        {r.kind === "task" ? "Task" : "Milestone"} · {r.project}
+                      </small>
+                    </span>
+                    <small className={late ? "late-text" : ""}>
+                      {late && <TriangleAlert size={13} aria-hidden />}
+                      {late ? "Overdue · " : "Due "}
+                      {r.due ? dubaiDate(r.due) : ""}
+                    </small>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          <h3 className="sub-head">CRM follow-ups</h3>
+        </>
+      )}
       {!crm && <div className="skeleton line" />}
       {crm && !items.length && (
         <p className="empty-inline">No follow-ups are due this week.</p>
@@ -527,6 +587,7 @@ export function Shell({
     document.documentElement.dataset.theme === "dark",
   );
   const [crm, setCrm] = useState<Summary>();
+  const [delivery, setDelivery] = useState<Delivery>();
   const [tick, setTick] = useState(0);
   const refreshCrm = useCallback(() => setTick((n) => n + 1), []);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -539,6 +600,9 @@ export function Shell({
     let live = true;
     request<Summary>("overview", user)
       .then((s) => live && setCrm(s))
+      .catch(() => undefined);
+    call<Delivery>("/overview", user)
+      .then((d) => live && setDelivery(d))
       .catch(() => undefined);
     return () => {
       live = false;
@@ -559,7 +623,8 @@ export function Shell({
     setModal("");
   }, [path]);
   const { module, record } = crumbs(path);
-  const alerts = (crm?.my_overdue || 0) + (crm?.my_upcoming || 0);
+  const alerts =
+    (crm?.my_overdue || 0) + (crm?.my_upcoming || 0) + (delivery?.reminders.length || 0);
   const toggle = () => {
     localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");
     setExpanded(!expanded);
@@ -569,6 +634,7 @@ export function Shell({
     dark,
     setDark,
     crm,
+    delivery,
     refreshCrm,
     openSessions: () => setModal("sessions"),
   };
@@ -647,7 +713,7 @@ export function Shell({
             <button
               className="icon-btn bell"
               aria-label={
-                "Notifications" + (alerts ? ", " + alerts + " follow-ups due" : "")
+                "Notifications" + (alerts ? ", " + alerts + " reminders due" : "")
               }
               onClick={() => setModal("alerts")}
             >
@@ -722,7 +788,7 @@ export function Shell({
               {modal === "search" && (
                 <Palette user={user} close={() => setModal("")} />
               )}
-              {modal === "alerts" && <Notifications crm={crm} />}
+              {modal === "alerts" && <Notifications crm={crm} delivery={delivery} />}
               {modal === "sessions" && <Sessions csrf={user.csrf} />}
             </Dialog.Content>
           </Dialog.Portal>

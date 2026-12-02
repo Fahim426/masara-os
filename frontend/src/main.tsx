@@ -5,7 +5,7 @@ import { Recovery } from "./Recovery";
 import { api, currentNav, type User } from "./data";
 import { Shell } from "./shell/Shell";
 import { useLocation } from "./shell/router";
-import { Planned, MyWorkspace, Reports, SettingsPage } from "./pages/Modules";
+import { Planned, Reports, SettingsPage } from "./pages/Modules";
 import { Skeleton } from "./components/ui/states";
 import "./style.css";
 import "./app.css";
@@ -16,6 +16,12 @@ const Dashboard = lazy(() =>
 );
 const CrmWorkspace = lazy(() =>
   import("./crm/CrmWorkspace").then((m) => ({ default: m.CrmWorkspace })),
+);
+const ProjectsWorkspace = lazy(() =>
+  import("./projects/ProjectsWorkspace").then((m) => ({ default: m.ProjectsWorkspace })),
+);
+const MyWorkspace = lazy(() =>
+  import("./workspace/MyWorkspace").then((m) => ({ default: m.MyWorkspace })),
 );
 
 function Page() {
@@ -29,6 +35,8 @@ function Page() {
       <Dashboard />
     ) : n.key === "crm" ? (
       <CrmWorkspace />
+    ) : n.key === "projects" ? (
+      <ProjectsWorkspace />
     ) : n.key === "workspace" ? (
       <MyWorkspace />
     ) : n.key === "reports" ? (

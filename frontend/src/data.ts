@@ -1,4 +1,5 @@
 import type { Summary } from "./crm/model";
+import type { Delivery } from "./projects/api";
 
 export type Status = "live" | "partial" | "planned";
 export interface NavChild {
@@ -43,14 +44,19 @@ export const nav: NavItem[] = [
     key: "projects",
     label: "Projects",
     route: "projects",
-    status: "planned",
-    phase: "Phase 3",
+    status: "live",
+    children: [
+      { label: "All projects", href: "/admin/projects" },
+      { label: "All tasks", href: "/admin/projects?view=tasks" },
+      { label: "Team activity", href: "/admin/projects?view=activity" },
+      { label: "Weekly report", href: "/admin/projects?view=report" },
+    ],
   },
   {
     key: "workspace",
     label: "My Workspace",
     route: "workspace",
-    status: "partial",
+    status: "live",
   },
   {
     key: "invoices",
@@ -123,13 +129,6 @@ export interface User {
   canReadFinance: boolean;
   canWriteFinance: boolean;
 }
-export interface DemoProject {
-  name: string;
-  client: string;
-  progress: number;
-  status: string;
-  due: string;
-}
 export interface Overview {
   crm: Summary;
   period: string;
@@ -138,8 +137,8 @@ export interface Overview {
   expenses: string;
   profit: string;
   outstanding: string;
-  projects: number;
-  project_list: DemoProject[];
+  /** Live Phase 3 delivery figures (null for non-founders). */
+  delivery: Delivery | null;
   trend: { month: string; revenue: string; expenses: string }[];
 }
 export function role(u: User) {

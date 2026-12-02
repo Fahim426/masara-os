@@ -469,6 +469,10 @@ kbd {
   max-width: 1720px;
   margin: 0 auto;
 }
+/* Grid children may shrink below their content, so wide boards and tables scroll inside themselves. */
+.page > * {
+  min-width: 0;
+}
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -1014,6 +1018,10 @@ table.data.compact td {
 .status.warn {
   background: var(--warn-bg);
   color: var(--warn);
+}
+.status.bad {
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 .donut-wrap {
   display: grid;
