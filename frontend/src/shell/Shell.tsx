@@ -1,0 +1,733 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import * as Dialog from "@radix-ui/react-dialog";
+import {
+  House,
+  Users,
+  FileText,
+  FolderKanban,
+  BriefcaseBusiness,
+  Receipt,
+  Landmark,
+  Repeat,
+  FolderClosed,
+  ChartNoAxesCombined,
+  Settings,
+  ChevronsLeft,
+  ChevronsRight,
+  ChevronDown,
+  Search,
+  Bell,
+  Plus,
+  Sun,
+  Moon,
+  Menu as MenuIcon,
+  X,
+  LogOut,
+  LockKeyhole,
+  Ellipsis,
+  UserPlus,
+  Building2,
+  CalendarClock,
+  NotebookPen,
+  MessageSquareText,
+  TriangleAlert,
+  ArrowRight,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  api,
+  currentNav,
+  destinations,
+  nav,
+  role,
+  type NavItem,
+  type User,
+} from "../data";
+import {
+  dubaiDate,
+  dubaiToday,
+  initials,
+  recordLink,
+  request,
+  text,
+  type Row,
+  type Summary,
+} from "../crm/model";
+import { Link, navigate, useLocation } from "./router";
+import { Menu } from "./Menu";
+import { Sessions } from "../Sessions";
+
+export const icons: Record<string, LucideIcon> = {
+  dashboard: House,
+  crm: Users,
+  quotations: FileText,
+  projects: FolderKanban,
+  workspace: BriefcaseBusiness,
+  invoices: Receipt,
+  accounts: Landmark,
+  subscriptions: Repeat,
+  documents: FolderClosed,
+  reports: ChartNoAxesCombined,
+  settings: Settings,
+};
+
+interface ShellState {
+  user: User;
+  dark: boolean;
+  setDark: (v: boolean) => void;
+  crm?: Summary;
+  refreshCrm: () => void;
+  openSessions: () => void;
+}
+const ShellContext = createContext<ShellState | null>(null);
+export function useShell() {
+  const value = useContext(ShellContext);
+  if (!value) throw new Error("Shell context missing");
+  return value;
+}
+
+/** Live create actions route into the CRM editor; others are labelled planned. */
+// Inside CRM the create dialog opens over the current view or record, so cancelling returns there.
+function createHref(href: string) {
+  if (!location.pathname.startsWith("/admin/crm")) return href;
+  const params = new URLSearchParams(location.search);
+  params.set("create", new URL(href, location.origin).searchParams.get("create") ?? "");
+  return "/admin/crm?" + params;
+}
+
+export const createActions: {
+  label: string;
+  icon: LucideIcon;
+  href?: string;
+  planned?: string;
+}[] = [
+  { label: "New lead", icon: UserPlus, href: "/admin/crm?create=lead" },
+  { label: "New client", icon: Building2, href: "/admin/crm?create=client" },
+  {
+    label: "New enquiry",
+    icon: MessageSquareText,
+    href: "/admin/crm?create=enquiry",
+  },
+  {
+    label: "Record meeting",
+    icon: NotebookPen,
+    href: "/admin/crm?create=meeting",
+  },
+  {
+    label: "Schedule follow-up",
+    icon: CalendarClock,
+    href: "/admin/crm?create=followup",
+  },
+  { label: "New quotation", icon: FileText, planned: "Quotations increment" },
+  { label: "New project", icon: FolderKanban, planned: "Phase 3" },
+  { label: "Submit expense", icon: Receipt, planned: "Phase 5" },
+];
+
+function Sidebar({
+  expanded,
+  toggle,
+  mobile,
+  close,
+  user,
+  path,
+}: {
+  expanded: boolean;
+  toggle: () => void;
+  mobile?: boolean;
+  close?: () => void;
+  user: User;
+  path: string;
+}) {
+  const active = currentNav(path.split("?")[0]);
+  // The drawer is opened on demand, so its groups start expanded; the desktop rail only expands the active module.
+  const [open, setOpen] = useState<Record<string, boolean>>(() =>
+    mobile
+      ? Object.fromEntries(nav.filter((n) => n.children).map((n) => [n.key, true]))
+      : { [active.key]: true },
+  );
+  const { setDark, dark, openSessions } = useShell();
+  const wide = expanded || mobile;
+  async function logout() {
+    await api("auth/logout", {
+      method: "POST",
+      headers: { "X-CSRF-Token": user.csrf },
+    }).catch(() => undefined);
+    location.replace("/admin/login");
+  }
+  const item = (n: NavItem) => {
+    const Icon = icons[n.key];
+    const current = active.key === n.key;
+    const kids = wide && n.children;
+    return (
+      <li key={n.key}>
+        <div className={"nav-row" + (current ? " current" : "")}>
+          <Link
+            href={"/admin/" + n.route}
+            aria-current={current && !n.children ? "page" : undefined}
+            aria-label={wide ? undefined : n.label}
+            title={wide ? undefined : n.label}
+            onClick={close}
+            className="nav-link"
+          >
+            <Icon size={19} aria-hidden />
+            {wide && <span>{n.label}</span>}
+            {wide && n.status === "planned" && (
+              <em className="soon">Planned</em>
+            )}
+          </Link>
+          {kids && (
+            <button
+              className="nav-expand"
+              aria-label={(open[n.key] ? "Collapse " : "Expand ") + n.label}
+              aria-expanded={!!open[n.key]}
+              onClick={() => setOpen({ ...open, [n.key]: !open[n.key] })}
+            >
+              <ChevronDown size={16} />
+            </button>
+          )}
+        </div>
+        {kids && open[n.key] && (
+          <ul className="nav-children">
+            {n.children!.map((c) => {
+              const here =
+                path === c.href ||
+                (c.href === "/admin/crm" && path === "/admin/crm");
+              return (
+                <li key={c.href}>
+                  <Link
+                    href={c.href}
+                    aria-current={here ? "page" : undefined}
+                    onClick={close}
+                  >
+                    {c.label}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </li>
+    );
+  };
+  return (
+    <nav
+      className={"sidebar" + (wide ? " wide" : " compact")}
+      aria-label="Main navigation"
+    >
+      <div className="side-brand">
+        {wide ? (
+          <Link href="/admin/dashboard" className="brandlink" onClick={close}>
+            <img
+              src="/admin/brand/logo-compact-ivory.png"
+              alt="Masara AI"
+              width={150}
+              height={40}
+            />
+            <span className="product">
+              <b>MASARA OS</b>
+              <small>Business Operating System</small>
+            </span>
+          </Link>
+        ) : (
+          <Link
+            href="/admin/dashboard"
+            className="brandlink"
+            aria-label="Masara OS overview"
+          >
+            <img
+              src="/admin/brand/mark-ivory.png"
+              alt=""
+              width={30}
+              height={30}
+            />
+          </Link>
+        )}
+        {mobile ? (
+          <button className="side-toggle" aria-label="Close navigation" onClick={close}>
+            <X size={18} />
+          </button>
+        ) : (
+          <button
+            className="side-toggle"
+            aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
+            aria-expanded={expanded}
+            title={expanded ? "Collapse sidebar" : "Expand sidebar"}
+            onClick={toggle}
+          >
+            {expanded ? <ChevronsLeft size={18} /> : <ChevronsRight size={18} />}
+          </button>
+        )}
+      </div>
+      <ul className="nav-list">{nav.map(item)}</ul>
+      <div className="side-user">
+        <span className="avatar" aria-hidden>
+          {initials(user.name)}
+        </span>
+        {wide && (
+          <span className="who">
+            <b>{user.name}</b>
+            <small>{role(user)}</small>
+          </span>
+        )}
+        <Menu
+          label="Account menu"
+          align="up"
+          trigger={<Ellipsis size={18} />}
+          className="account-menu"
+        >
+          {(done) => (
+            <>
+              <div className="menu-head">
+                <b>{user.name}</b>
+                <small>{user.email}</small>
+                <small>{role(user)}</small>
+              </div>
+              <Link role="menuitem" href="/admin/settings" onClick={done}>
+                <Settings size={16} /> Settings
+              </Link>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  done();
+                  openSessions();
+                }}
+              >
+                <LockKeyhole size={16} /> Manage sessions
+              </button>
+              <button
+                role="menuitem"
+                onClick={() => {
+                  setDark(!dark);
+                  done();
+                }}
+              >
+                {dark ? <Sun size={16} /> : <Moon size={16} />} Switch theme
+              </button>
+              <button role="menuitem" onClick={logout}>
+                <LogOut size={16} /> Sign out
+              </button>
+            </>
+          )}
+        </Menu>
+      </div>
+    </nav>
+  );
+}
+
+function Palette({ close, user }: { close: () => void; user: User }) {
+  const [q, setQ] = useState("");
+  const [records, setRecords] = useState<Row[]>([]);
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  const [cursor, setCursor] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setRecords([]);
+    if (!q.trim()) {
+      setState("idle");
+      return;
+    }
+    setState("loading");
+    const t = setTimeout(() => {
+      request<{ items: Row[] }>("search?q=" + encodeURIComponent(q.trim()), user)
+        .then((r) => {
+          if (!live) return;
+          setRecords(r.items);
+          setState("idle");
+        })
+        .catch(() => live && setState("error"));
+    }, 160);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, user]);
+  const places = destinations(q).flatMap((d) =>
+    q.trim() && d.children
+      ? [
+          { label: d.label, href: "/admin/" + d.route, hint: d.status },
+          ...d.children
+            .filter((c) => c.label.toLowerCase().includes(q.trim().toLowerCase()))
+            .map((c) => ({ label: c.label, href: c.href, hint: d.label })),
+        ]
+      : [{ label: d.label, href: "/admin/" + d.route, hint: d.status }],
+  );
+  const results = [
+    ...places.map((p) => ({
+      key: "nav" + p.href,
+      label: p.label,
+      href: p.href,
+      hint: p.hint === "planned" ? "Planned module" : p.hint === "live" ? "Go to" : p.hint === "partial" ? "Go to" : p.hint,
+    })),
+    ...records.map((r) => ({
+      key: text(r, "kind") + r.id,
+      label: text(r, "name"),
+      href: recordLink(text(r, "kind"), r.id),
+      hint: text(r, "kind") === "lead" ? "Lead" : "Client",
+    })),
+  ];
+  const go = (href: string) => {
+    close();
+    navigate(href);
+  };
+  return (
+    <div className="palette">
+      <label className="palette-input">
+        <Search size={18} aria-hidden />
+        <input
+          autoFocus
+          role="combobox"
+          aria-expanded
+          aria-controls="palette-results"
+          aria-activedescendant={results[cursor] ? "pr-" + cursor : undefined}
+          aria-label="Search workspace"
+          placeholder="Search modules, leads, clients, email or phone…"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setCursor(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown") {
+              e.preventDefault();
+              setCursor((cursor + 1) % Math.max(1, results.length));
+            } else if (e.key === "ArrowUp") {
+              e.preventDefault();
+              setCursor(
+                (cursor - 1 + results.length) % Math.max(1, results.length),
+              );
+            } else if (e.key === "Enter" && results[cursor]) {
+              e.preventDefault();
+              go(results[cursor].href);
+            }
+          }}
+        />
+        <kbd>Esc</kbd>
+      </label>
+      <ul id="palette-results" role="listbox" aria-label="Search results">
+        {results.map((r, i) => (
+          <li
+            key={r.key}
+            id={"pr-" + i}
+            role="option"
+            aria-selected={i === cursor}
+            onMouseEnter={() => setCursor(i)}
+            onClick={() => go(r.href)}
+          >
+            <span>{r.label}</span>
+            <small>{r.hint}</small>
+          </li>
+        ))}
+      </ul>
+      <p className="palette-foot" aria-live="polite">
+        {state === "loading"
+          ? "Searching CRM records…"
+          : state === "error"
+            ? "CRM search is unavailable. Retry in a moment."
+            : !results.length
+              ? "No matching modules or CRM records."
+              : "↑ ↓ to move · Enter to open · searches leads and clients by name, contact, email and phone"}
+      </p>
+    </div>
+  );
+}
+
+function Notifications({ crm }: { crm?: Summary }) {
+  const items = crm?.reminders || [];
+  const today = dubaiToday();
+  return (
+    <div className="notices">
+      <p className="muted">
+        Your CRM follow-ups that are overdue or due within seven days. Reminders
+        are internal and never sent outside MASARA OS.
+      </p>
+      {!crm && <div className="skeleton line" />}
+      {crm && !items.length && (
+        <p className="empty-inline">No follow-ups are due this week.</p>
+      )}
+      <ul>
+        {items.map((r) => {
+          const late = text(r, "due") < today;
+          return (
+            <li key={r.id}>
+              <Link
+                href={
+                  r.lead_id
+                    ? recordLink("lead", Number(r.lead_id))
+                    : r.client_id
+                      ? recordLink("client", Number(r.client_id))
+                      : "/admin/crm?view=followups"
+                }
+              >
+                <span className={"dot " + (late ? "late" : "")} aria-hidden />
+                <span>
+                  <b>{text(r, "subject")}</b>
+                  <small>
+                    {text(r, "lead_name") || text(r, "client_name") || "Internal"}
+                  </small>
+                </span>
+                <small className={late ? "late-text" : ""}>
+                  {late && <TriangleAlert size={13} aria-hidden />}
+                  {late ? "Overdue · " : "Due "}
+                  {dubaiDate(text(r, "due"))}
+                </small>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      <Link href="/admin/crm?view=followups" className="textlink">
+        All follow-ups <ArrowRight size={14} />
+      </Link>
+      <p className="muted small">
+        Subscription renewal reminders arrive with the Subscriptions &amp;
+        Renewals module.
+      </p>
+    </div>
+  );
+}
+
+function crumbs(path: string) {
+  const n = currentNav(path.split("?")[0]);
+  const view = new URLSearchParams(path.split("?")[1] || "");
+  const child = n.children?.find(
+    (c) => c.href === path || (view.get("view") && c.href.endsWith("view=" + view.get("view"))),
+  );
+  const record = view.get("lead")
+    ? "Lead"
+    : view.get("client")
+      ? "Client profile"
+      : child && child.href !== "/admin/" + n.route
+        ? child.label
+        : "";
+  return { module: n, record };
+}
+
+export function Shell({
+  user,
+  children,
+}: {
+  user: User;
+  children: ReactNode;
+}) {
+  const path = useLocation();
+  const [expanded, setExpanded] = useState(
+    localStorage.getItem("masara-rail") !== "collapsed",
+  );
+  const [drawer, setDrawer] = useState(false);
+  const [modal, setModal] = useState<"" | "search" | "alerts" | "sessions">("");
+  const [dark, setDarkState] = useState(
+    document.documentElement.dataset.theme === "dark",
+  );
+  const [crm, setCrm] = useState<Summary>();
+  const [tick, setTick] = useState(0);
+  const refreshCrm = useCallback(() => setTick((n) => n + 1), []);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const setDark = (v: boolean) => {
+    setDarkState(v);
+    document.documentElement.dataset.theme = v ? "dark" : "light";
+    localStorage.setItem("masara-theme", v ? "dark" : "light");
+  };
+  useEffect(() => {
+    let live = true;
+    request<Summary>("overview", user)
+      .then((s) => live && setCrm(s))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [user, tick, path]);
+  useEffect(() => {
+    const keys = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setModal("search");
+      }
+    };
+    window.addEventListener("keydown", keys);
+    return () => window.removeEventListener("keydown", keys);
+  }, []);
+  useEffect(() => {
+    setDrawer(false);
+    setModal("");
+  }, [path]);
+  const { module, record } = crumbs(path);
+  const alerts = (crm?.my_overdue || 0) + (crm?.my_upcoming || 0);
+  const toggle = () => {
+    localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");
+    setExpanded(!expanded);
+  };
+  const state: ShellState = {
+    user,
+    dark,
+    setDark,
+    crm,
+    refreshCrm,
+    openSessions: () => setModal("sessions"),
+  };
+  return (
+    <ShellContext.Provider value={state}>
+      <div className={"app" + (expanded ? "" : " is-compact")}>
+        <a href="#content" className="skip">
+          Skip to content
+        </a>
+        <Sidebar
+          expanded={expanded}
+          toggle={toggle}
+          user={user}
+          path={path}
+        />
+        <Dialog.Root open={drawer} onOpenChange={setDrawer}>
+          <Dialog.Portal>
+            <Dialog.Overlay className="overlay" />
+            <Dialog.Content className="drawer" aria-describedby={undefined}>
+              <Dialog.Title className="sr-only">Navigation</Dialog.Title>
+              <Sidebar
+                expanded
+                mobile
+                toggle={toggle}
+                close={() => setDrawer(false)}
+                user={user}
+                path={path}
+              />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+        <div className="workarea">
+          <header className="topbar">
+            <button
+              className="icon-btn mobile-only"
+              aria-label="Open navigation"
+              onClick={() => setDrawer(true)}
+            >
+              <MenuIcon size={20} />
+            </button>
+            <nav aria-label="Breadcrumb" className="crumbs">
+              <ol>
+                <li className="hide-sm">Workspace</li>
+                <li>
+                  {record ? (
+                    <Link href={"/admin/" + module.route}>{module.label}</Link>
+                  ) : (
+                    <span aria-current="page">{module.label}</span>
+                  )}
+                </li>
+                {record && (
+                  <li>
+                    <span aria-current="page">{record}</span>
+                  </li>
+                )}
+              </ol>
+            </nav>
+            <button
+              ref={searchButton}
+              className="searchbox"
+              aria-label="Search workspace (Ctrl K)"
+              onClick={() => setModal("search")}
+            >
+              <Search size={17} aria-hidden />
+              <span>Search anything…</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <button
+              className="icon-btn"
+              aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+              title="Switch theme"
+              onClick={() => setDark(!dark)}
+            >
+              {dark ? <Sun size={19} /> : <Moon size={19} />}
+            </button>
+            <button
+              className="icon-btn bell"
+              aria-label={
+                "Notifications" + (alerts ? ", " + alerts + " follow-ups due" : "")
+              }
+              onClick={() => setModal("alerts")}
+            >
+              <Bell size={19} />
+              {alerts > 0 && (
+                <span className="badge-dot" aria-hidden>
+                  {alerts > 9 ? "9+" : alerts}
+                </span>
+              )}
+            </button>
+            <Menu
+              label="Create"
+              className="create-menu"
+              trigger={
+                <span className="create-btn">
+                  <Plus size={17} aria-hidden />
+                  <span className="hide-sm">Create</span>
+                  <ChevronDown size={15} aria-hidden className="hide-sm" />
+                </span>
+              }
+            >
+              {(done) =>
+                createActions.map((a) =>
+                  a.href ? (
+                    <Link role="menuitem" key={a.label} href={createHref(a.href)} onClick={done}>
+                      <a.icon size={16} aria-hidden /> {a.label}
+                    </Link>
+                  ) : (
+                    <span
+                      role="menuitem"
+                      aria-disabled="true"
+                      tabIndex={-1}
+                      key={a.label}
+                      className="disabled"
+                    >
+                      <a.icon size={16} aria-hidden /> {a.label}
+                      <em className="soon">Planned · {a.planned}</em>
+                    </span>
+                  ),
+                )
+              }
+            </Menu>
+          </header>
+          <main id="content" tabIndex={-1}>
+            {children}
+          </main>
+        </div>
+        <Dialog.Root
+          open={!!modal}
+          onOpenChange={(v) => {
+            if (!v) setModal("");
+          }}
+        >
+          <Dialog.Portal>
+            <Dialog.Overlay className="overlay" />
+            <Dialog.Content
+              className={"dialog" + (modal === "search" ? " palette-dialog" : "")}
+              aria-describedby={undefined}
+            >
+              <div className="dialog-head">
+                <Dialog.Title>
+                  {modal === "search"
+                    ? "Search workspace"
+                    : modal === "alerts"
+                      ? "Notifications"
+                      : "Active sessions"}
+                </Dialog.Title>
+                <Dialog.Close className="icon-btn" aria-label="Close">
+                  <X size={18} />
+                </Dialog.Close>
+              </div>
+              {modal === "search" && (
+                <Palette user={user} close={() => setModal("")} />
+              )}
+              {modal === "alerts" && <Notifications crm={crm} />}
+              {modal === "sessions" && <Sessions csrf={user.csrf} />}
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
+      </div>
+    </ShellContext.Provider>
+  );
+}

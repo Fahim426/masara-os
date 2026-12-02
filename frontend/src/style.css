@@ -1,0 +1,325 @@
+@import "tailwindcss";
+/* Base tokens, reset, shared primitives and the approved login/recovery pages.
+   Brand colours: Masara brand kit 01-Guidelines/05-colour. Interface type uses
+   a documented system fallback until official Masara Sans files are licensed. */
+:root {
+  font-family: "Segoe UI", "Readex Pro", Arial, system-ui, sans-serif;
+  --forest: #0f2e23;
+  --forest-night: #0b211a;
+  --forest-700: #1d5640;
+  --ivory: #f6f2ea;
+  --brass: #a8773b;
+  --brass-text: #7a5420;
+  --sand: #e6dece;
+  --sage: #a9bdb1;
+  --bg: #f3f1ea;
+  --card: #ffffff;
+  --raised: #fbfaf6;
+  --ink: #0f2e23;
+  --muted: #56655e;
+  --line: #e4e1d6;
+  --soft: #eef2ec;
+  --tint: #e8f0ea;
+  --tint-line: #bcd2c3;
+  --green: #1d5640;
+  --chart-1: #1d5640;
+  --chart-2: #a9bdb1;
+  --danger: #9b3428;
+  --danger-bg: #f8e7e2;
+  --warn: #7a5420;
+  --warn-bg: #f6ecda;
+  --ok-bg: #e3efe6;
+  --side: #0b211a;
+  --side-ink: #f6f2ea;
+  --side-muted: #a9bdb1;
+  --side-line: #1f3d31;
+  --side-hover: #143428;
+  --side-active: #1d5640;
+  --shadow: 0 1px 2px #0f2e230a, 0 2px 8px #0f2e2308;
+  --radius: 16px;
+  color: var(--ink);
+  background: var(--bg);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+:root[data-theme="dark"] {
+  --bg: #0b211a;
+  --card: #10291f;
+  --raised: #133024;
+  --ink: #f6f2ea;
+  --muted: #a9bdb1;
+  --line: #234637;
+  --soft: #173a2d;
+  --tint: #18402f;
+  --tint-line: #2f6b51;
+  --green: #a9cdb6;
+  --brass: #d1a56b;
+  --chart-1: #8fc4a6;
+  --chart-2: #5d7d6c;
+  --danger: #f0a395;
+  --danger-bg: #3d1f1a;
+  --warn: #e4c08e;
+  --warn-bg: #3a2e1a;
+  --ok-bg: #1c4433;
+  --side: #07170f;
+  --side-line: #183126;
+  --side-hover: #102a1f;
+  --side-active: #1d5640;
+  --shadow: 0 1px 2px #0005;
+  color-scheme: dark;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 320px;
+}
+button,
+a,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button,
+a {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: not-allowed;
+}
+a {
+  text-decoration: none;
+}
+:focus-visible {
+  outline: 3px solid var(--brass);
+  outline-offset: 2px;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2 {
+  letter-spacing: -0.03em;
+}
+small,
+.muted {
+  color: var(--muted);
+}
+svg {
+  flex-shrink: 0;
+}
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  letter-spacing: 0.16em;
+  margin-bottom: 4px;
+}
+.button {
+  background: var(--forest);
+  color: #fff;
+  border: 0;
+  border-radius: 10px;
+  padding: 9px 14px;
+  font-weight: 600;
+  font-size: 14px;
+}
+:root[data-theme="dark"] .button {
+  background: var(--ivory);
+  color: var(--forest);
+}
+.button:hover:not(:disabled) {
+  filter: brightness(1.12);
+}
+.skip {
+  position: fixed;
+  left: -500px;
+  z-index: 60;
+}
+.skip:focus {
+  left: 12px;
+  top: 8px;
+  background: var(--card);
+  padding: 12px;
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: #06140f80;
+  z-index: 40;
+}
+.dialog {
+  position: fixed;
+  z-index: 41;
+  top: 10%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(520px, 94vw);
+  max-height: 84dvh;
+  overflow: auto;
+  border-radius: 18px;
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  box-shadow: 0 18px 70px #08271938;
+}
+.loading {
+  display: grid;
+  place-content: center;
+  min-height: 100dvh;
+  gap: 14px;
+}
+.item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+}
+.item:last-child {
+  border-bottom: 0;
+}
+/* ---------- Approved login and recovery pages (unchanged layout) ---------- */
+.login {
+  max-width: 1350px;
+  min-height: 100dvh;
+  margin: auto;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 24px;
+  gap: 30px;
+  align-items: center;
+}
+.cover {
+  height: calc(100dvh - 48px);
+  min-height: 500px;
+  border-radius: 26px;
+  background: #0f2e23 url("/admin/brand/light-sweep-forest.jpg") center/cover;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #f6f2ea;
+  padding: clamp(28px, 4.5vw, 70px);
+}
+.cover img {
+  width: 172px;
+}
+.cover h1 {
+  font-size: clamp(48px, 5.6vw, 86px);
+  line-height: 0.99;
+  font-weight: 500;
+  letter-spacing: -0.045em;
+}
+.cover .eyebrow,
+.cover small {
+  color: #e2e9da;
+}
+.cover .eyebrow {
+  margin-bottom: 18px;
+}
+.loginform {
+  width: min(365px, 100%);
+  justify-self: center;
+}
+.loginform h2 {
+  font-size: 40px;
+  font-weight: 550;
+  margin: 18px 0 3px;
+  letter-spacing: -0.045em;
+}
+.loginform > p {
+  color: var(--muted);
+  margin: 7px 0;
+  font-size: 16px;
+}
+.loginform form {
+  display: grid;
+  gap: 18px;
+  margin: 28px 0 18px;
+}
+.loginform label {
+  font-weight: 550;
+  font-size: 14px;
+  color: var(--ink);
+}
+.input {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  min-height: 46px;
+  width: 100%;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+}
+.input input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  outline-offset: 3px;
+}
+.loginform .button {
+  border-radius: 12px;
+  padding: 13px;
+  font-size: 16px;
+}
+.iconbox {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 15px;
+  background: var(--soft);
+  color: var(--green);
+}
+.mobilebrand {
+  display: none;
+}
+.resetlink {
+  display: inline-block;
+  margin-top: 10px;
+  text-decoration: underline;
+  font-size: 14px;
+  text-underline-offset: 4px;
+}
+@media (min-width: 701px) and (max-width: 960px) {
+  .login {
+    grid-template-columns: 0.85fr 1fr;
+    gap: 25px;
+    padding: 20px;
+  }
+  .loginform {
+    padding: 0 14px;
+  }
+}
+@media (max-width: 700px) {
+  .cover {
+    display: none;
+  }
+  .login {
+    display: flex;
+    padding: 30px 22px;
+    justify-content: center;
+  }
+  .mobilebrand {
+    display: block;
+    width: 150px;
+    margin-bottom: 40px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

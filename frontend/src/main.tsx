@@ -1,0 +1,93 @@
+import { useEffect, useState, lazy, Suspense } from "react";
+import { createRoot } from "react-dom/client";
+import { Login } from "./Login";
+import { Recovery } from "./Recovery";
+import { api, currentNav, type User } from "./data";
+import { Shell } from "./shell/Shell";
+import { useLocation } from "./shell/router";
+import { Planned, MyWorkspace, Reports, SettingsPage } from "./pages/Modules";
+import { Skeleton } from "./components/ui/states";
+import "./style.css";
+import "./app.css";
+import "./crm/crm.css";
+
+const Dashboard = lazy(() =>
+  import("./dashboard/Dashboard").then((m) => ({ default: m.Dashboard })),
+);
+const CrmWorkspace = lazy(() =>
+  import("./crm/CrmWorkspace").then((m) => ({ default: m.CrmWorkspace })),
+);
+
+function Page() {
+  const path = useLocation();
+  const n = currentNav(path.split("?")[0]);
+  useEffect(() => {
+    document.title = n.label + " · Masara OS";
+  }, [n.label]);
+  const page =
+    n.key === "dashboard" ? (
+      <Dashboard />
+    ) : n.key === "crm" ? (
+      <CrmWorkspace />
+    ) : n.key === "workspace" ? (
+      <MyWorkspace />
+    ) : n.key === "reports" ? (
+      <Reports />
+    ) : n.key === "settings" ? (
+      <SettingsPage />
+    ) : (
+      <Planned />
+    );
+  return (
+    <Suspense fallback={<Skeleton className="page-skeleton" />}>{page}</Suspense>
+  );
+}
+
+function App() {
+  const [user, setUser] = useState<User>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    api<User>("me")
+      .then(setUser)
+      .catch((e) => setError((e as Error).message));
+  }, [retry]);
+  if (!user)
+    return (
+      <main className="loading" role="status">
+        {error ? (
+          <>
+            <p>{error}</p>
+            <button
+              className="button"
+              onClick={() => {
+                setError("");
+                setRetry(retry + 1);
+              }}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          "Loading workspace…"
+        )}
+      </main>
+    );
+  return (
+    <Shell user={user}>
+      <Page />
+    </Shell>
+  );
+}
+
+document.documentElement.dataset.theme =
+  localStorage.getItem("masara-theme") === "dark" ? "dark" : "light";
+createRoot(document.getElementById("root")!).render(
+  location.pathname === "/admin/login" ? (
+    <Login />
+  ) : location.pathname === "/admin/reset" ? (
+    <Recovery />
+  ) : (
+    <App />
+  ),
+);

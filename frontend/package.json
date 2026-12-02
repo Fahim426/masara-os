@@ -1,0 +1,35 @@
+{
+  "name": "masara-os",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "lint": "eslint src",
+    "test": "vitest run",
+    "e2e": "..\\.venv\\Scripts\\python.exe ..\\scripts\\browser_tests.py"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "lucide-react": "^0.468.0",
+    "recharts": "^3.0.0",
+    "@radix-ui/react-dialog": "^1.1.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "tailwind-merge": "^3.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.2.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "tailwindcss": "^4.1.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "vitest": "^3.2.0",
+    "eslint": "^9.0.0",
+    "typescript-eslint": "^8.0.0",
+    "@playwright/test": "^1.56.0"
+  }
+}

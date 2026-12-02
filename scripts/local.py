@@ -1,0 +1,216 @@
+"""Manage only the dedicated loopback instance under this workspace."""
+
+import datetime as dt
+import ipaddress
+import json
+import os
+import secrets
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+import pymysql
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+ROOT = Path(__file__).resolve().parents[1]
+os.chdir(ROOT)
+sys.path.insert(0, str(ROOT))
+LOCAL = ROOT / ".local"
+PRIVATE = LOCAL / "private"
+DATA = LOCAL / "mysql-data"
+HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def cmd(args, **kwargs):
+    return subprocess.run(args, check=True, creationflags=HIDDEN, **kwargs)
+
+
+def prepare():
+    PRIVATE.mkdir(parents=True, exist_ok=True)
+    principal = subprocess.check_output(["whoami"], text=True).strip()
+    cmd(
+        [
+            "icacls",
+            str(PRIVATE),
+            "/inheritance:r",
+            "/grant:r",
+            principal + ":(OI)(CI)F",
+        ],
+        stdout=subprocess.DEVNULL,
+    )
+    config = PRIVATE / "config.json"
+    if not config.exists():
+        names = ["root", "signing"] + [
+            role + "_" + env
+            for role in ("runtime", "migration")
+            for env in ("development", "test")
+        ]
+        config.write_text(json.dumps({n: secrets.token_hex(32) for n in names}))
+    if not (PRIVATE / "cert.pem").exists():
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = x509.Name(
+            [x509.NameAttribute(NameOID.COMMON_NAME, "Masara local development")]
+        )
+        today = dt.datetime.now(dt.timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(subject)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(today - dt.timedelta(minutes=2))
+            .not_valid_after(today + dt.timedelta(days=365))
+            .add_extension(
+                x509.SubjectAlternativeName(
+                    [x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]
+                ),
+                False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        (PRIVATE / "key.pem").write_bytes(
+            key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+        )
+        (PRIVATE / "cert.pem").write_bytes(
+            cert.public_bytes(serialization.Encoding.PEM)
+        )
+    return json.loads(config.read_text())
+
+
+def db_connect(config):
+    conn = pymysql.connect(
+        host="127.0.0.1",
+        port=33317,
+        user="root",
+        password=config["root"],
+        autocommit=True,
+        connect_timeout=2,
+    )
+    with conn.cursor() as c:
+        c.execute("SELECT @@datadir")
+        if Path(c.fetchone()[0]).resolve() != DATA.resolve():
+            conn.close()
+            raise RuntimeError("Unexpected database instance")
+    return conn
+
+
+def ensure_mysql(config):
+    if socket.socket().connect_ex(("127.0.0.1", 33317)) == 0:
+        return db_connect(config)
+    exe = (
+        os.getenv("MASARA_MYSQLD")
+        or shutil.which("mysqld")
+        or r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe"
+    )
+    base = [exe, "--no-defaults", "--datadir=" + str(DATA)]
+    if not (DATA / "mysql").is_dir():
+        cmd(base + ["--initialize-insecure"])
+    init = PRIVATE / "bootstrap.sql"
+    init.write_text(
+        "ALTER USER 'root'@'localhost' IDENTIFIED BY '" + config["root"] + "';"
+    )
+    with (LOCAL / "mysql.log").open("ab") as log:
+        proc = subprocess.Popen(
+            base
+            + [
+                "--port=33317",
+                "--bind-address=127.0.0.1",
+                "--mysqlx=OFF",
+                "--init-file=" + str(init),
+                "--console",
+            ],
+            stdout=log,
+            stderr=log,
+            creationflags=HIDDEN,
+        )
+    for _ in range(100):
+        try:
+            conn = db_connect(config)
+            init.unlink()
+            return conn
+        except pymysql.MySQLError:
+            if proc.poll() is not None:
+                break
+            time.sleep(0.3)
+    raise RuntimeError("Dedicated MySQL failed to start. See .local/mysql.log")
+
+
+def setup():
+    config = prepare()
+    with ensure_mysql(config) as conn, conn.cursor() as c:
+        for env in ("development", "test"):
+            runtime = "runtime_" + env
+            runtime_path = PRIVATE / (env + "-runtime.json")
+            if not runtime_path.exists():
+                runtime_path.write_text(
+                    json.dumps(
+                        {runtime: config[runtime], "signing": secrets.token_hex(32)}
+                    )
+                )
+            schema = "masara_phase1_" + env
+            c.execute(
+                "CREATE DATABASE IF NOT EXISTS " + schema + " CHARACTER SET utf8mb4"
+            )
+            for role in ("runtime", "migration"):
+                user = role + "_" + env
+                c.execute(
+                    "CREATE USER IF NOT EXISTS %s@'localhost' IDENTIFIED BY %s",
+                    (user, config[user]),
+                )
+                if role == "migration":
+                    c.execute(
+                        "GRANT ALL ON " + schema + ".* TO %s@'localhost'", (user,)
+                    )
+            isolated = dict(os.environ, MASARA_ENV=env)
+            cmd([sys.executable, "-m", "alembic", "upgrade", "head"], env=isolated)
+            for table, priv in {
+                "users": "SELECT",
+                "finance_seat": "SELECT",
+                "demo_metrics": "SELECT",
+                "sessions": "SELECT,INSERT,UPDATE,DELETE",
+                "login_buckets": "SELECT,INSERT,UPDATE,DELETE",
+                "audit_events": "INSERT",
+                "crm_lock": "SELECT,UPDATE",
+                "crm_commands": "SELECT,INSERT",
+                "crm_events": "SELECT,INSERT",
+                "crm_files": "SELECT,INSERT",
+                **{
+                    table: "SELECT,INSERT,UPDATE"
+                    for table in (
+                        "leads",
+                        "parties",
+                        "contacts",
+                        "enquiries",
+                        "meetings",
+                        "followups",
+                    )
+                },
+            }.items():
+                c.execute(
+                    f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",
+                    ("runtime_" + env,),
+                )
+            c.execute(
+                f"GRANT EXECUTE ON PROCEDURE {schema}.redeem_reset TO %s@'localhost'",
+                ("runtime_" + env,),
+            )
+            cmd([sys.executable, "-m", "backend.seed"], env=isolated)
+            cmd([sys.executable, "-m", "backend.crm_seed"], env=isolated)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["stop-db"]:
+        config = json.loads((PRIVATE / "config.json").read_text())
+        with db_connect(config) as conn, conn.cursor() as c:
+            c.execute("SHUTDOWN")
+    else:
+        setup()

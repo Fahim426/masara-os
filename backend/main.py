@@ -1,0 +1,232 @@
+import secrets
+from pathlib import Path
+from fastapi import FastAPI, APIRouter, Depends, Request, Response, HTTPException
+from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select, delete, insert, text
+from .config import ROOT, database, PREFIX
+from .schema import users, sessions
+from .security import (
+    COOKIE,
+    challenge,
+    check_challenge,
+    identity,
+    now,
+    digest,
+    rate_limit,
+    record,
+    verify_password,
+    dummy,
+    hasher,
+)
+from .dashboard import snapshot
+from .crm import router as crm_router, overview as crm_overview
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
+api = APIRouter(prefix=PREFIX)
+opts = dict(secure=True, httponly=True, samesite="strict", path=PREFIX + "/")
+
+
+class Login(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=180)
+    password: str = Field(min_length=1, max_length=256)
+
+
+@app.middleware("http")
+async def headers(req, call_next):
+    r = await call_next(req)
+    r.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "no-referrer",
+            "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        }
+    )
+    return r
+
+
+@api.get("/auth/challenge")
+def get_challenge(response: Response):
+    value = challenge()
+    response.set_cookie("masara_challenge", value, max_age=300, **opts)
+    return {"csrf": value}
+
+
+@api.post("/auth/login")
+def login(body: Login, request: Request, response: Response, db=Depends(database)):
+    check_challenge(request)
+    email = body.email.lower().strip()
+    rate_limit(db, request, email)
+    user = (
+        db.execute(select(users).where(users.c.email == email).suffix_with("FOR SHARE"))
+        .mappings()
+        .first()
+    )
+    valid = verify_password(user["password_hash"] if user else dummy, body.password)
+    if not valid or not user or not user["active"]:
+        record(db, "login.failed")
+        db.commit()
+        raise HTTPException(401, "Email or password is incorrect")
+    raw, csrf = secrets.token_urlsafe(32), secrets.token_hex(32)
+    db.execute(
+        delete(sessions).where(
+            (sessions.c.digest == digest(request.cookies.get(COOKIE, "")))
+            | (sessions.c.created <= now() - 43200)
+        )
+    )
+    db.execute(
+        insert(sessions).values(
+            digest=digest(raw), user_id=user["id"], csrf=csrf, created=now(), seen=now()
+        )
+    )
+    record(db, "login.success", user["id"])
+    db.commit()
+    response.set_cookie(COOKIE, raw, max_age=43200, **opts)
+    response.delete_cookie("masara_challenge", **opts)
+    return {"ok": True}
+
+
+@api.get("/me")
+def me(request: Request, db=Depends(database)):
+    user = identity(db, request)
+    db.commit()
+    return user
+
+
+class Reset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(min_length=32, max_length=128)
+    password: str = Field(min_length=14, max_length=256)
+
+
+@api.post("/auth/password-reset/confirm")
+def reset_password(body: Reset, request: Request, db=Depends(database)):
+    check_challenge(request)
+    rate_limit(db, request, "recovery:" + request.client.host)
+    accepted = db.scalar(
+        text("CALL redeem_reset(:token,:password)"),
+        {"token": digest(body.token), "password": hasher.hash(body.password)},
+    )
+    if not accepted:
+        record(db, "recovery.denied")
+    db.commit()
+    if not accepted:
+        raise HTTPException(403, "Invalid or expired recovery code")
+    return {"ok": True}
+
+
+@api.get("/me/sessions")
+def own_sessions(request: Request, db=Depends(database)):
+    user = identity(db, request)
+    current = digest(request.cookies[COOKIE])
+    rows = db.execute(
+        select(sessions)
+        .where(
+            sessions.c.user_id == user["id"],
+            sessions.c.created > now() - 43200,
+            sessions.c.seen > now() - 1800,
+        )
+        .order_by(sessions.c.created.desc())
+    ).mappings()
+    result = [
+        {
+            "id": digest(row["digest"]),
+            "current": row["digest"] == current,
+            "created": row["created"],
+            "seen": row["seen"],
+        }
+        for row in rows
+    ]
+    db.commit()
+    return result
+
+
+@api.delete("/me/sessions/{key}")
+def revoke_session(key: str, request: Request, db=Depends(database)):
+    user = identity(db, request, True)
+    owned = db.scalars(
+        select(sessions.c.digest).where(sessions.c.user_id == user["id"])
+    )
+    sid = next((s for s in owned if digest(s) == key), None)
+    if not sid:
+        record(db, "session.revoke.denied", user["id"])
+        db.commit()
+        raise HTTPException(404, "Unknown session")
+    db.execute(
+        delete(sessions).where(
+            sessions.c.digest == sid, sessions.c.user_id == user["id"]
+        )
+    )
+    record(db, "session.revoked", user["id"])
+    db.commit()
+    return {"ok": True}
+
+
+@api.post("/auth/logout")
+def logout(request: Request, response: Response, db=Depends(database)):
+    user = identity(db, request, True)
+    db.execute(
+        delete(sessions).where(sessions.c.digest == digest(request.cookies[COOKIE]))
+    )
+    record(db, "logout", user["id"])
+    db.commit()
+    response.delete_cookie(COOKIE, **opts)
+    return {"ok": True}
+
+
+@api.get("/dashboard")
+def dashboard(request: Request, days: int = 30, db=Depends(database)):
+    user = identity(db, request)
+    if not user["canReadFinance"]:
+        record(db, "finance.read.denied", user["id"])
+        db.commit()
+        raise HTTPException(403, "Founder access required")
+    data = snapshot(db)
+    crm = crm_overview(db, user["id"], days)
+    data.update(
+        crm=crm, leads=crm["active"], pipeline=crm["pipeline"], activity=crm["activity"]
+    )
+    db.commit()
+    return data
+
+
+@api.post("/journals/{journal_id}/post")
+def post_journal(journal_id: str, request: Request, db=Depends(database)):
+    user = identity(db, request, True)
+    record(
+        db,
+        "finance.unavailable" if user["canWriteFinance"] else "finance.write.denied",
+        user["id"],
+    )
+    db.commit()
+    if not user["canWriteFinance"]:
+        raise HTTPException(403, "Finance designation required")
+    raise HTTPException(501, "Posting is unavailable in Phase 1")
+
+
+app.include_router(api)
+app.include_router(crm_router)
+dist = ROOT / "frontend" / "dist"
+for folder in ("assets", "brand"):
+    app.mount("/admin/" + folder, StaticFiles(directory=dist / folder, check_dir=False))
+
+
+@app.get("/admin")
+@app.get("/admin/")
+def home():
+    return RedirectResponse("/admin/dashboard")
+
+
+@app.get("/admin/{page}")
+def shell(page: str):
+    if (
+        page
+        not in "login reset dashboard crm quotations projects workspace invoices accounts subscriptions documents reports settings".split()
+    ):
+        raise HTTPException(404)
+    return FileResponse(dist / "index.html")

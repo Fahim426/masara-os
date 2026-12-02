@@ -1,0 +1,645 @@
+import { lazy, Suspense, useEffect, useState } from "react";
+import {
+  CalendarDays,
+  ChartSpline,
+  Table2,
+  TrendingUp,
+  Target,
+  Trophy,
+  CalendarClock,
+  ArrowRight,
+  ArrowUpRight,
+  FolderKanban,
+  ShieldCheck,
+  TriangleAlert,
+  Repeat,
+  CircleCheck,
+  Circle,
+} from "lucide-react";
+import { amount, api, type Overview } from "../data";
+import {
+  dubaiDate,
+  dubaiToday,
+  eventLabel,
+  openStages,
+  recordLink,
+  relative,
+  request,
+  text,
+  type Row,
+} from "../crm/model";
+import { createActions, useShell } from "../shell/Shell";
+import { Link } from "../shell/router";
+import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/states";
+
+const FinanceChart = lazy(() =>
+  import("./Charts").then((m) => ({ default: m.FinanceChart })),
+);
+const Donut = lazy(() => import("./Charts").then((m) => ({ default: m.Donut })));
+const colors = ["var(--forest-700)", "var(--brass)", "var(--sage)", "#5f8f78", "var(--sand)", "#7a5420"];
+const periods = [
+  [7, "Last 7 days"],
+  [30, "Last 30 days"],
+  [90, "Last 90 days"],
+  [365, "Last 12 months"],
+] as const;
+
+function greeting() {
+  const hour = Number(
+    new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Dubai",
+      hour: "numeric",
+      hour12: false,
+    }).format(new Date()),
+  );
+  return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+}
+
+export function Dashboard() {
+  const { user, refreshCrm } = useShell();
+  const [days, setDays] = useState(
+    Number(localStorage.getItem("masara-period")) || 30,
+  );
+  const [d, setData] = useState<Overview>();
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [table, setTable] = useState(false);
+  const [busy, setBusy] = useState<number>();
+  useEffect(() => {
+    let live = true;
+    setError("");
+    api<Overview>("dashboard?days=" + days)
+      .then((r) => live && setData(r))
+      .catch((e) => live && setError((e as Error).message));
+    return () => {
+      live = false;
+    };
+  }, [days, retry]);
+  async function complete(r: Row) {
+    setBusy(r.id);
+    try {
+      await request("followups/" + r.id, user, "PATCH", { done: true });
+      setRetry((n) => n + 1);
+      refreshCrm();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(undefined);
+    }
+  }
+  const s = d?.crm;
+  const label = periods.find((p) => p[0] === days)?.[1] || "Last 30 days";
+  const first = user.name.split(" ")[0];
+  const maxStage = Math.max(1, ...(s?.pipeline.map((p) => p.count) || [1]));
+  const sourceTotal = s?.sources.reduce((a, b) => a + b.count, 0) || 0;
+  const today = dubaiToday();
+  return (
+    <div className="page dash">
+      <div className="page-head">
+        <div>
+          <h1>Business overview</h1>
+          <p>
+            {greeting()}, {first}. Here&apos;s what&apos;s happening across
+            MASARA OS.
+          </p>
+        </div>
+        <label className="period-select">
+          <CalendarDays size={16} aria-hidden />
+          <span className="sr-only">Reporting period</span>
+          <select
+            value={days}
+            onChange={(e) => {
+              setDays(Number(e.target.value));
+              localStorage.setItem("masara-period", e.target.value);
+            }}
+          >
+            {periods.map(([v, l]) => (
+              <option key={v} value={v}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && (
+        <ErrorState message={error} retry={() => setRetry((n) => n + 1)} />
+      )}
+      <div className="dash-grid">
+        <div className="dash-main">
+          <section className="kpis" aria-label="Sales indicators">
+            {!s ? (
+              [0, 1, 2, 3].map((i) => <Skeleton key={i} className="kpi" />)
+            ) : (
+              <>
+                <Link href="/admin/crm?view=pipeline" className="kpi highlight">
+                  <span className="kpi-label">
+                    <TrendingUp size={17} aria-hidden /> Open pipeline
+                  </span>
+                  <strong>
+                    <small>AED</small> {amount(s.pipeline_value)}
+                  </strong>
+                  <span className="kpi-sub">
+                    {s.active} open opportunities · estimate, not revenue
+                  </span>
+                </Link>
+                <Link href="/admin/crm?view=leads" className="kpi">
+                  <span className="kpi-label">
+                    <Target size={17} aria-hidden /> New leads
+                  </span>
+                  <strong>{s.new}</strong>
+                  <span className="kpi-sub">
+                    {label.toLowerCase()} ·{" "}
+                    {s.conversion === null
+                      ? "no leads yet"
+                      : s.conversion + "% converted"}
+                  </span>
+                </Link>
+                <Link href="/admin/crm?view=leads&stage=Won" className="kpi">
+                  <span className="kpi-label">
+                    <Trophy size={17} aria-hidden /> Won opportunities
+                  </span>
+                  <strong>{s.won_period}</strong>
+                  <span className="kpi-sub">
+                    AED {amount(s.won_value_period)} estimated ·{" "}
+                    {s.lost_period} lost
+                  </span>
+                </Link>
+                <Link
+                  href="/admin/crm?view=followups&mine=1"
+                  className={"kpi" + (s.my_overdue ? " alert" : "")}
+                >
+                  <span className="kpi-label">
+                    <CalendarClock size={17} aria-hidden /> My follow-ups
+                  </span>
+                  <strong>{s.my_upcoming}</strong>
+                  <span className="kpi-sub">
+                    due within 7 days ·{" "}
+                    <b className={s.my_overdue ? "late-text" : ""}>
+                      {s.my_overdue} overdue
+                    </b>
+                  </span>
+                </Link>
+              </>
+            )}
+          </section>
+          <div className="dash-row">
+            <Card
+              title="Financial performance"
+              sub={"Revenue vs expenses · AED · " + (d?.period || "") }
+              badge={<Badge kind="demo">Demo data</Badge>}
+              action={
+                <button
+                  className="icon-btn"
+                  aria-label={table ? "Show chart" : "Show data table"}
+                  onClick={() => setTable(!table)}
+                >
+                  {table ? <ChartSpline size={18} /> : <Table2 size={18} />}
+                </button>
+              }
+            >
+              {!d ? (
+                <Skeleton className="chart" />
+              ) : (
+                <>
+                  <dl className="mini-stats">
+                    {[
+                      ["Revenue", d.revenue],
+                      ["Expenses", d.expenses],
+                      ["Net profit", d.profit],
+                      ["Outstanding", d.outstanding],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>AED {amount(v)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {table ? (
+                    <table className="data">
+                      <caption className="sr-only">
+                        Demonstration revenue and expenses by month, AED
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th>Month</th>
+                          <th>Revenue · AED</th>
+                          <th>Expenses · AED</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {d.trend.map((t) => (
+                          <tr key={t.month}>
+                            <td>{t.month}</td>
+                            <td>{amount(t.revenue)}</td>
+                            <td>{amount(t.expenses)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div
+                      className="chart"
+                      role="img"
+                      aria-label="Demonstration revenue and expenses, January to June 2026, AED"
+                    >
+                      <Suspense fallback={<Skeleton className="chart" />}>
+                        <FinanceChart data={d.trend} />
+                      </Suspense>
+                    </div>
+                  )}
+                  <p className="card-note">
+                    Synthetic figures. Real revenue, expenses and a revenue
+                    breakdown by category appear after the Finance phases post
+                    ledger records.
+                  </p>
+                </>
+              )}
+            </Card>
+            <Card
+              title="Sales pipeline"
+              sub="Open opportunities by stage · current"
+              badge={<Badge kind="live">Live</Badge>}
+              action={
+                <Link href="/admin/crm?view=pipeline" className="textlink">
+                  Board <ArrowRight size={14} />
+                </Link>
+              }
+            >
+              {!s ? (
+                <Skeleton className="list" />
+              ) : !s.active ? (
+                <Empty
+                  title="No open opportunities"
+                  text="Leads you create appear here by sales stage."
+                  action={<Link href="/admin/crm?create=lead">Create a lead</Link>}
+                />
+              ) : (
+                <>
+                  <p className="big-figure">
+                    <small>AED</small> {amount(s.pipeline_value)}
+                    <span> · {s.active} open</span>
+                  </p>
+                  <ul className="stage-bars">
+                    {s.pipeline
+                      .filter((p) => openStages.includes(p.stage))
+                      .map((p) => (
+                        <li key={p.stage}>
+                          <span className="stage-name">{p.stage}</span>
+                          <span className="bar" aria-hidden>
+                            <i style={{ width: (100 * p.count) / maxStage + "%" }} />
+                          </span>
+                          <b>{p.count}</b>
+                          <small>AED {amount(p.value)}</small>
+                        </li>
+                      ))}
+                  </ul>
+                  {s.missing_estimates > 0 && (
+                    <p className="card-note">
+                      {s.missing_estimates} open lead
+                      {s.missing_estimates > 1 ? "s have" : " has"} no estimate.
+                    </p>
+                  )}
+                </>
+              )}
+            </Card>
+          </div>
+          <div className="dash-row">
+            <Card
+              title="My active leads"
+              sub={"Assigned to " + first}
+              badge={<Badge kind="live">Live</Badge>}
+              action={
+                <Link
+                  href={"/admin/crm?view=leads&owner_id=" + user.id}
+                  className="textlink"
+                >
+                  View all <ArrowRight size={14} />
+                </Link>
+              }
+            >
+              {!s ? (
+                <Skeleton className="list" />
+              ) : !s.my_leads.length ? (
+                <Empty
+                  title="No open leads assigned to you"
+                  text="Create a lead or ask a founder to reassign one."
+                  action={<Link href="/admin/crm?create=lead">Create a lead</Link>}
+                />
+              ) : (
+                <div className="table-scroll">
+                  <table className="data compact">
+                    <thead>
+                      <tr>
+                        <th>Lead</th>
+                        <th>Stage</th>
+                        <th className="num">Value · AED</th>
+                        <th>Next follow-up</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {s.my_leads.map((l) => {
+                        const due = text(l, "next_followup");
+                        return (
+                          <tr key={l.id}>
+                            <td>
+                              <Link href={recordLink("lead", l.id)} className="rowlink">
+                                <b>{text(l, "name")}</b>
+                                <small>{text(l, "ref")}</small>
+                              </Link>
+                            </td>
+                            <td>
+                              <span className={"stage-pill st-" + text(l, "stage").toLowerCase()}>
+                                {text(l, "stage")}
+                              </span>
+                            </td>
+                            <td className="num">
+                              {l.value === null ? "—" : amount(text(l, "value"))}
+                            </td>
+                            <td className={due && due < today ? "late-text" : ""}>
+                              {due ? (due < today ? "Overdue · " : "") + dubaiDate(due) : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+            <Card
+              title="Leads by source"
+              sub="All unarchived leads · each lead has one source"
+              badge={<Badge kind="live">Live</Badge>}
+            >
+              {!s ? (
+                <Skeleton className="list" />
+              ) : !sourceTotal ? (
+                <Empty title="No leads yet" text="Sources appear once leads are recorded." />
+              ) : (
+                <div className="donut-wrap">
+                  <div className="donut" role="img" aria-label="Lead source breakdown">
+                    <Suspense fallback={<Skeleton className="donut" />}>
+                      <Donut data={s.sources.slice(0, 6)} />
+                    </Suspense>
+                    <span className="donut-center">
+                      <b>{sourceTotal}</b>
+                      <small>leads</small>
+                    </span>
+                  </div>
+                  <ul className="legend-list">
+                    {s.sources.slice(0, 6).map((r, i) => (
+                      <li key={r.name}>
+                        <i style={{ background: colors[i % colors.length] }} aria-hidden />
+                        {r.name || "Unspecified"}
+                        <b>{Math.round((100 * r.count) / sourceTotal)}%</b>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </Card>
+          </div>
+          <div className="dash-row">
+            <Card
+              title="Active projects"
+              sub={d ? d.projects + " active · sample delivery data" : ""}
+              badge={<Badge kind="demo">Demo data</Badge>}
+              action={
+                <Link href="/admin/projects" className="textlink">
+                  Projects <ArrowRight size={14} />
+                </Link>
+              }
+            >
+              {!d ? (
+                <Skeleton className="list" />
+              ) : (
+                <div className="table-scroll">
+                  <table className="data compact">
+                    <thead>
+                      <tr>
+                        <th>Project</th>
+                        <th className="hide-sm">Client</th>
+                        <th>Progress</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {d.project_list.map((p) => (
+                        <tr key={p.name}>
+                          <td>
+                            <span className="with-icon">
+                              <FolderKanban size={16} aria-hidden /> <b>{p.name}</b>
+                            </span>
+                          </td>
+                          <td className="hide-sm">{p.client}</td>
+                          <td>
+                            <span className="progress" aria-label={p.progress + "% complete"}>
+                              <i style={{ width: p.progress + "%" }} />
+                            </span>
+                            <small>{p.progress}%</small>
+                          </td>
+                          <td>
+                            <span className={"status " + (p.status === "On track" ? "ok" : "warn")}>
+                              {p.status}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </Card>
+            <Card
+              title="My follow-ups"
+              sub={"Personal tasks · " + label.toLowerCase() + " and next 7 days"}
+              badge={<Badge kind="live">Live</Badge>}
+              action={
+                <Link href="/admin/crm?view=followups&mine=1" className="textlink">
+                  View all <ArrowRight size={14} />
+                </Link>
+              }
+            >
+              {!s ? (
+                <Skeleton className="list" />
+              ) : (
+                <>
+                  <div className="task-progress">
+                    <span
+                      className="check-ring"
+                      style={{
+                        ["--p" as string]:
+                          (s.my_tasks.total ? (100 * s.my_tasks.done) / s.my_tasks.total : 0) + "%",
+                      }}
+                      aria-hidden
+                    />
+                    <b>
+                      {s.my_tasks.done} / {s.my_tasks.total} completed
+                    </b>
+                    <small>
+                      {s.my_tasks.total
+                        ? Math.round((100 * s.my_tasks.done) / s.my_tasks.total) + "%"
+                        : "—"}
+                    </small>
+                  </div>
+                  {!s.reminders.length ? (
+                    <p className="empty-inline">Nothing due this week. Nice work.</p>
+                  ) : (
+                    <ul className="checklist">
+                      {s.reminders.slice(0, 4).map((r) => {
+                        const late = text(r, "due") < today;
+                        return (
+                          <li key={r.id}>
+                            <button
+                              aria-label={"Mark complete: " + text(r, "subject")}
+                              disabled={busy === r.id}
+                              onClick={() => void complete(r)}
+                            >
+                              {busy === r.id ? <CircleCheck size={18} /> : <Circle size={18} />}
+                            </button>
+                            <span>
+                              {text(r, "subject")}
+                              <small>
+                                {text(r, "lead_name") || text(r, "client_name") || "Internal"} ·{" "}
+                                <span className={late ? "late-text" : ""}>
+                                  {late ? "Overdue " : "Due "}
+                                  {dubaiDate(text(r, "due"))}
+                                </span>
+                              </small>
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </>
+              )}
+            </Card>
+          </div>
+        </div>
+        <aside className="dash-side" aria-label="Contextual panels">
+          <Card title="Quick actions">
+            <div className="quick-grid">
+              {createActions
+                .filter((a) => a.label !== "New enquiry" && a.label !== "New project")
+                .map((a) =>
+                  a.href ? (
+                    <Link key={a.label} href={a.href} className="quick">
+                      <a.icon size={20} aria-hidden />
+                      {a.label}
+                    </Link>
+                  ) : (
+                    <span
+                      key={a.label}
+                      className="quick disabled"
+                      aria-disabled="true"
+                      title={"Planned · " + a.planned}
+                    >
+                      <a.icon size={20} aria-hidden />
+                      {a.label}
+                      <em>Planned</em>
+                    </span>
+                  ),
+                )}
+            </div>
+          </Card>
+          <Card
+            title="Pending approvals"
+            badge={<Badge kind="planned">Planned</Badge>}
+          >
+            <div className="approval-empty">
+              <ShieldCheck size={22} aria-hidden />
+              <p>
+                No approval workflows are active yet. Expense requests arrive in
+                Phase 5 and only the designated finance founder can approve
+                them.
+                {user.canWriteFinance
+                  ? " You hold the finance designation."
+                  : " Your access to company finances is read-only."}
+              </p>
+            </div>
+          </Card>
+          <Card
+            title="Upcoming follow-ups"
+            sub="Company-wide · overdue and next 7 days"
+            badge={<Badge kind="live">Live</Badge>}
+          >
+            {!s ? (
+              <Skeleton className="list" />
+            ) : !s.due_company.length ? (
+              <p className="empty-inline">No follow-ups due this week.</p>
+            ) : (
+              <ul className="agenda">
+                {s.due_company.slice(0, 5).map((r) => {
+                  const late = text(r, "due") < today;
+                  return (
+                    <li key={r.id}>
+                      <span className={"date-chip" + (late ? " late" : "")}>
+                        {late && <TriangleAlert size={12} aria-hidden />}
+                        {dubaiDate(text(r, "due")).replace(/ \d{4}$/, "")}
+                      </span>
+                      <span>
+                        <b>{text(r, "subject")}</b>
+                        <small>
+                          {text(r, "lead_name") || text(r, "client_name") || "Internal"} ·{" "}
+                          {text(r, "owner")}
+                        </small>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            <p className="renewal-note">
+              <Repeat size={14} aria-hidden /> Renewals appear here once
+              Subscriptions &amp; Renewals is implemented.
+            </p>
+          </Card>
+          <Card
+            title="Recent activity"
+            badge={<Badge kind="live">Live</Badge>}
+            action={
+              <Link href="/admin/crm?view=activity" className="textlink">
+                View all <ArrowRight size={14} />
+              </Link>
+            }
+          >
+            {!s ? (
+              <Skeleton className="list" />
+            ) : !s.activity.length ? (
+              <p className="empty-inline">No CRM activity recorded yet.</p>
+            ) : (
+              <ol className="feed">
+                {s.activity.slice(0, 6).map((a) => (
+                  <li key={a.id}>
+                    <i aria-hidden />
+                    <span>
+                      <b>{eventLabel(text(a, "kind"))}</b>
+                      <small>
+                        {text(a, "lead_name") || text(a, "client_name") || text(a, "summary")}{" "}
+                        · {text(a, "actor_name")} · {relative(text(a, "at"))}
+                      </small>
+                    </span>
+                    {(a.lead_id || a.client_id) ? (
+                      <Link
+                        href={
+                          a.lead_id
+                            ? recordLink("lead", Number(a.lead_id))
+                            : recordLink("client", Number(a.client_id))
+                        }
+                        aria-label={"Open record for " + eventLabel(text(a, "kind"))}
+                        className="icon-btn ghost"
+                      >
+                        <ArrowUpRight size={15} />
+                      </Link>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </Card>
+        </aside>
+      </div>
+    </div>
+  );
+}

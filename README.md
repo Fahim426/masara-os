@@ -1,0 +1,82 @@
+# MASARA OS · Local founder workspace
+
+Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Finance and project cards use labeled June 2026 demonstration data. Sign in using the generated password for one of the four synthetic founders in [.local/private/development-founders.json](.local/private/development-founders.json). The file is generated per installation, restricted to the Windows account running setup and excluded from source control. Browser automation uses a separate set of passwords.
+
+| Synthetic account | Authority |
+|---|---|
+| nora@masara.test | Founder with the single finance seat |
+| amir@masara.test | Founder with administration flag and financial read access |
+| leila@masara.test, omar@masara.test | Founders with financial read access |
+
+Use the numeric loopback hostname in the link. The server checks that exact host and origin. A fresh browser may show a certificate warning because this workspace generates its own local TLS certificate. Compare the certificate against `.local/private/cert.pem` before continuing for this address. Setup does not install a system-wide trust root.
+
+## Start and stop on Windows
+
+Run from the repository root. Once dependencies and the frontend build exist, these commands manage only the workspace instance.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stop.ps1
+```
+
+Start re-applies an ACL that restricts `.local/private` to the Windows account running it, so run it from the account that owns the workspace. Start initializes or resumes the private MySQL data directory, applies both schemas' migrations, seeds new installations and starts FastAPI with the built SPA. Wait for the HTTPS readiness message. Stop closes the development API and shuts down the verified private MySQL instance. Complete browser tests before stopping the database. The existing Windows MySQL service has its own data and service configuration.
+
+## Set up a fresh checkout
+
+Use Windows PowerShell, Node 24 with npm, uv, MySQL Server 8.0 with enforced CHECK constraints, and Edge for browser tests. The verified MySQL binary was 8.0.46. The default discovery path is `C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe`. If needed, set `$env:MASARA_MYSQLD` to an installed MySQL server executable. The following installs use a workspace-local Python runtime, environment and caches.
+
+```powershell
+$env:UV_PYTHON_INSTALL_DIR = Join-Path $PWD '.local\python'
+uv venv --cache-dir .local/uv-cache --python 3.12 .venv
+uv pip sync --cache-dir .local/uv-cache --python .venv/Scripts/python.exe requirements.txt
+Push-Location frontend
+npm.cmd ci --cache ../.local/npm-cache
+npm.cmd run build
+Pop-Location
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
+```
+
+Rebuild with `npm.cmd run build` in `frontend` after editing UI sources. The HTTPS service serves the build at `/admin/*` and the API at `/api/erp/v1/*`. No public-site files or proxy rules are needed for local use.
+
+## Database, configuration and migration
+
+Private MySQL listens on `127.0.0.1:33317`. The development and test schemas are `masara_phase1_development` and `masara_phase1_test`. Each has distinct runtime and migration credentials. Configuration rejects other environment names, takes no external database URL and fixes the host and port. Runtime credentials can read user metadata and append audit events. They cannot update user privileges, change the finance seat or alter audit history.
+
+For migration-only setup from the repository root run `.venv\Scripts\python.exe scripts/local.py`. It starts/checks the dedicated MySQL instance, upgrades each schema to Alembic head, applies grants and seeds only empty user sets. To inspect a single schema:
+
+```powershell
+$env:MASARA_ENV = 'development'
+.venv\Scripts\python.exe -m alembic current
+.venv\Scripts\python.exe -m alembic history
+```
+
+Development and test are the only recognized values. Keep `.local` private. It includes passwords, the self-signed key, data files, build caches and logs. Repeated setup preserves existing founder passwords. A password changed through recovery supersedes the initial handoff value.
+
+## Sessions and local recovery
+
+Open the account menu and select **Manage sessions** to view your current and other active sessions. You can revoke another session you own or sign out of the current one. Sessions expire after 30 minutes of inactivity or 12 hours in total.
+
+For local recovery, the trusted machine operator verifies the synthetic account owner and issues a short-lived code:
+
+```powershell
+$env:MASARA_ENV = 'development'
+.venv\Scripts\python.exe -m backend.recovery nora@masara.test
+```
+
+The command prints the private handoff file path. Give its contents only to that account owner. Select **Reset password** on the login page. The code expires in 20 minutes and can be redeemed once. A newer code supersedes the previous one. Successful reset invalidates all sessions for that user. Remove the local handoff file after use. There is no email delivery in this phase.
+
+## Verify locally
+
+Run these after initial setup with the dedicated MySQL instance running. Browser tests start and stop their own HTTPS server on port 8444. Keep backend and browser suites sequential because both manage isolated test fixtures. To run one browser spec, pass Playwright arguments through the runner from `frontend`, for example `..\.venv\Scripts\python.exe ..\scripts\browser_tests.py crm.spec`.
+
+```powershell
+.venv\Scripts\python.exe -m pytest -q
+Push-Location frontend
+npm.cmd test
+npm.cmd run lint
+npm.cmd run build
+npm.cmd run e2e
+Pop-Location
+```
+
+The browser suite writes the desktop, tablet, mobile and dark-mode captures to [Phase 2 screenshots](docs/screenshots/phase2/). Open [CRM and sales](https://127.0.0.1:8443/admin/crm) after signing in. The [Phase 2 report](docs/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.
