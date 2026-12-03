@@ -102,14 +102,6 @@ def names(db):
     return dict(db.execute(select(users.c.id, users.c.name)).all())
 
 
-def money_rows(found):
-    for r in found:
-        for k, v in list(r.items()):
-            if isinstance(v, Decimal):
-                r[k] = s(v)
-    return found
-
-
 # ---------- reference data ----------
 
 

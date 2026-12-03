@@ -69,8 +69,8 @@ import { call, projectLink, type Delivery } from "../projects/api";
 import { rep } from "../billing/api";
 import { aed, eventLink, fin, requestLink, type Renewal } from "../finance/api";
 
-export type BillingNotice = { kind: string; severity: string; title: string; detail: string; href: string };
-export type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number };
+type BillingNotice = { kind: string; severity: string; title: string; detail: string; href: string };
+type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number };
 
 export const icons: Record<string, LucideIcon> = {
   dashboard: House,

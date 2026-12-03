@@ -102,7 +102,7 @@ Paths below use `/api/erp/v1/crm/`. All four local founders have company-wide CR
 | `enquiries`, `enquiries/{id}`, `meetings`, `meetings/{id}` | Create and revise enquiries or meeting records. Enquiries have a list, and profiles include linked meetings |
 | `followups`, `followups/{id}`, `communications` | Schedule, list by owner/due state, complete/reopen, record communications |
 | `files`, `files/{id}`, `leads.csv` | Authenticated private upload/download and filtered, formula-protected CSV |
-| `overview?days=7\|30\|90\|365` | Period-aware metrics computed from MySQL, see the [metric definitions](PHASE_2_COMPLETION.md#metric-definitions) |
+| `overview?days=7\|30\|90\|365` | Period-aware metrics computed from MySQL, see the [metric definitions](archive/reports/PHASE_2_COMPLETION.md#metric-definitions) |
 | `duplicates` | Possible duplicate leads (blocking unless a reason is given) and existing clients with matching name, email or phone (informational) |
 | `activity`, `activity.csv`, `clients.csv` | Paged company activity with actor and record names, and formula-protected exports of the activity record and client directory |
 
@@ -112,7 +112,7 @@ Collections accept `page` and `size` (maximum 100). The lead list and export sha
 
 ## Implemented local projects contract (Phase 3)
 
-Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-only access, session, exact origin and CSRF, a UUID `Idempotency-Key` on creates, a `version` on project and task edits (HTTP 409 when stale) and one serialized write lock. Writes and their `project_events` rows commit together. Archived projects refuse writes. Metric definitions are in the [Phase 3 report](PHASE_3_COMPLETION.md#metric-definitions).
+Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-only access, session, exact origin and CSRF, a UUID `Idempotency-Key` on creates, a `version` on project and task edits (HTTP 409 when stale) and one serialized write lock. Writes and their `project_events` rows commit together. Archived projects refuse writes. Metric definitions are in the [Phase 3 report](archive/reports/PHASE_3_COMPLETION.md#metric-definitions).
 
 | Resource | Operations |
 |---|---|

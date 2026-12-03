@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const dir = resolve("../docs/screenshots/phase2");
+const dir = resolve(process.env.MASARA_SHOTS || "../.local/screenshots", "phase2");
 async function capture(page: Page, name: string, full = false) {
   await expect
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth), {

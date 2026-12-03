@@ -4,8 +4,8 @@ import { resolve } from "node:path";
 
 // Runs against the isolated test schema with empty books (scripts/browser_tests.py wipes them first).
 // Workflow: Lead -> Enquiry -> Quotation -> Acceptance -> Project -> Invoice -> Payment -> Accounting -> Reports.
-const dir = resolve("../docs/screenshots/phase5");
-const dir6 = resolve("../docs/screenshots/phase6");
+const dir = resolve(process.env.MASARA_SHOTS || "../.local/screenshots", "phase5");
+const dir6 = resolve(process.env.MASARA_SHOTS || "../.local/screenshots", "phase6");
 mkdirSync(dir, { recursive: true });
 mkdirSync(dir6, { recursive: true });
 const accounts = JSON.parse(readFileSync("../.local/private/test-founders.json", "utf8"));
@@ -259,6 +259,13 @@ test("billing workflow from lead to reports, with live previews and permissions"
   await page.getByRole("button", { name: /^Quotes & invoices/ }).click();
   await expect(page.getByRole("button", { name: /^Quotes & invoices/ })).toHaveAttribute("aria-pressed", "true");
   await pair(page, dir6, "documents");
+  // On a phone every document is a card whose Download button stays inside the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phoneDownload = page.getByRole("link", { name: /Download MAS-INV-/ }).first();
+  await expect(phoneDownload).toBeVisible();
+  const box = (await phoneDownload.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   // --- Dashboard, search and notifications read the same records.
   await page.goto("/admin/dashboard");

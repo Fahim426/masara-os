@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 // Runs against the isolated test schema. scripts/browser_tests.py empties the test books first,
 // so transaction numbers and the worked AED figures below are deterministic.
-const dir = resolve("../docs/screenshots/phase4");
+const dir = resolve(process.env.MASARA_SHOTS || "../.local/screenshots", "phase4");
 mkdirSync(dir, { recursive: true });
 const accounts = JSON.parse(readFileSync("../.local/private/test-founders.json", "utf8"));
 const SEAT = 0; // designated finance founder in the test fixtures
@@ -227,7 +227,7 @@ test("finance founder: post, reverse, approve requests, reconcile and report in 
   await expect(page.getByRole("row").filter({ hasText: "STMT-" + stamp }).getByText("Finalized")).toBeVisible();
   await pair(page, "cash-and-bank");
 
-  // 8. Statements reconcile to the journals (worked example in docs/PHASE_4_COMPLETION.md).
+  // 8. Statements reconcile to the journals (worked example in docs/archive/reports/PHASE_4_COMPLETION.md).
   // Income 5,000 − expenses (250 + 40 − 40 + 120) = net profit 4,630.
   await page.goto("/admin/accounts?view=reports&report=profit-and-loss");
   const report = page.getByRole("region", { name: "Profit and loss" });

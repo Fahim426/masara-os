@@ -23,7 +23,7 @@ from migrations.runtime_v7 import (
     leads,
     projects,
 )
-from migrations.runtime_v5 import files as crm_files, project_files
+from migrations.runtime_v5 import events as crm_events, files as crm_files, project_files
 from .config import PREFIX, engine
 from .crm import fail
 from .schema import users
@@ -84,12 +84,19 @@ def billing_items(db, needle, start, end):
 
 
 def crm_items(db, needle, start, end):
-    if start or end:
-        return []  # CRM attachments carry no timestamp, so a date filter cannot include them
+    """CRM attachments store no timestamp; the date is that of their audited ``file.attached`` event."""
     stmt = (
-        select(crm_files.c.id, crm_files.c.name, crm_files.c.lead_id, crm_files.c.client_id, func.length(crm_files.c.content).label("size"))
+        select(crm_files.c.id, crm_files.c.name, crm_files.c.lead_id, crm_files.c.client_id, crm_files.c.enquiry_id,
+               func.length(crm_files.c.content).label("size"))
         .order_by(crm_files.c.id.desc())
     )
+    attached = {}
+    for e in db.execute(
+        select(crm_events.c.lead_id, crm_events.c.client_id, crm_events.c.enquiry_id, crm_events.c.summary, func.max(crm_events.c.at).label("at"))
+        .where(crm_events.c.kind == "file.attached")
+        .group_by(crm_events.c.lead_id, crm_events.c.client_id, crm_events.c.enquiry_id, crm_events.c.summary)
+    ).mappings():
+        attached[(e["lead_id"], e["client_id"], e["enquiry_id"], e["summary"])] = e["at"]
     lead_names = dict(db.execute(select(leads.c.id, leads.c.name)).all())
     client_names = dict(db.execute(select(clients.c.id, clients.c.name)).all())
     out = []
@@ -102,7 +109,11 @@ def crm_items(db, needle, start, end):
             parent = {"label": "Enquiry", "href": "/admin/crm?view=enquiries"}
         if needle and needle not in f"{f['name']} {parent['label']}".lower():
             continue
-        out.append(item("crm", f["id"], f["name"], "CRM attachment", parent, f"{PREFIX}/crm/files/{f['id']}", None, f["size"]))
+        at = attached.get((f["lead_id"], f["client_id"], f["enquiry_id"], f["name"]))
+        d = day_of(at) if at else None
+        if (start or end) and (d is None or (start and d < start) or (end and d > end)):
+            continue
+        out.append(item("crm", f["id"], f["name"], "CRM attachment", parent, f"{PREFIX}/crm/files/{f['id']}", at, f["size"]))
     return out
 
 

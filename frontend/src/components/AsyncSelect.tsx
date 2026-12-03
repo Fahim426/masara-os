@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import type { Row } from "../crm/model";
 
-export type PickerSource = "clients" | "leads" | "projects" | "accepted-quotations";
+type PickerSource = "clients" | "leads" | "projects" | "accepted-quotations";
 const lists: Record<PickerSource, string> = { clients: "/crm/clients", leads: "/crm/leads", projects: "/projects", "accepted-quotations": "/billing/documents" };
 const fixed: Partial<Record<PickerSource, string>> = { "accepted-quotations": "kind=quotation&status=accepted" };
 const PAGE = 20;

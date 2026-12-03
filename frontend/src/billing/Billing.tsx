@@ -22,7 +22,7 @@ const discounts: [string, string][] = [["none", "No discount"], ["percent", "Per
 function statusKind(s: string) {
   return s === "paid" || s === "accepted" ? "ok" : s === "overdue" || s === "rejected" || s === "void" ? "bad" : s === "partial" || s === "expired" ? "warn" : "";
 }
-export function StatusPill({ status }: { status: string }) {
+function StatusPill({ status }: { status: string }) {
   return <span className={"status-pill " + statusKind(status)}>{statusLabel[status] || status}</span>;
 }
 

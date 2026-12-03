@@ -69,7 +69,7 @@ export type DocRow = Row & {
   accepted_by_name?: string | null;
   closed_reason?: string | null;
 };
-export type DocLine = Row & { title: string; description: string; quantity: string; rate: string; discount_kind: string; discount_value: string; amount: string; discount_label: string };
+type DocLine = Row & { title: string; description: string; quantity: string; rate: string; discount_kind: string; discount_value: string; amount: string; discount_label: string };
 export type Plan = { quotation_total: string; advance_invoiced: string; milestone_invoiced: string; advance_unapplied: string; remaining: string; final_issued: boolean };
 export type DocDetail = DocRow & {
   lines: DocLine[];

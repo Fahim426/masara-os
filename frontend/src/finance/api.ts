@@ -87,7 +87,7 @@ export type Category = {
   version: number;
 };
 export type Counterparty = { id: number; kind: string; name: string; client_id: number | null; user_id: number | null };
-export type Trend = { month: string; key: string; revenue: string; expenses: string; profit: string };
+type Trend = { month: string; key: string; revenue: string; expenses: string; profit: string };
 export type Renewal = Row & {
   name: string;
   vendor: string;

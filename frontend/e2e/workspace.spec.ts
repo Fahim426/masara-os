@@ -2,7 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 
-const dir = path.resolve("../docs/screenshots/phase2/regression");
+const dir = path.resolve(process.env.MASARA_SHOTS || "../.local/screenshots", "phase2/regression");
 fs.mkdirSync(dir, { recursive: true });
 const accounts = JSON.parse(
   fs.readFileSync("../.local/private/test-founders.json", "utf8"),

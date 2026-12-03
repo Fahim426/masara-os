@@ -1092,7 +1092,7 @@ def activity_rows(db, *cond, limit=8, offset=0):
 
 
 def overview(db, uid, days=30):
-    """CRM metrics computed from MySQL. Definitions: docs/PHASE_2_COMPLETION.md.
+    """CRM metrics computed from MySQL. Definitions: docs/archive/reports/PHASE_2_COMPLETION.md.
 
     Estimated pipeline value is an opportunity estimate. It is never revenue.
     """

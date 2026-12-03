@@ -84,9 +84,9 @@ const eventLabels: Record<string, string> = {
   "file.attached": "File attached",
   "meeting.recorded": "Meeting recorded",
 };
-export const projectEventLabel = (k: string) => eventLabels[k] || k;
+const projectEventLabel = (k: string) => eventLabels[k] || k;
 
-export function ProjectTimeline({ items, showProject }: { items: Row[]; showProject?: boolean }) {
+function ProjectTimeline({ items, showProject }: { items: Row[]; showProject?: boolean }) {
   if (!items.length) return <p className="empty-inline">No activity recorded yet.</p>;
   return (
     <ol className="timeline">
@@ -607,7 +607,7 @@ function Activity() {
   );
 }
 
-export function WeeklyReport() {
+function WeeklyReport() {
   const { user } = useShell();
   const [start, setStart] = useState(mondayOf(dubaiToday()));
   const [r, setR] = useState<Weekly>();

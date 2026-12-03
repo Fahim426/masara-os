@@ -93,10 +93,10 @@ export function Documents() {
         ) : !data ? (
           <Skeleton className="list" />
         ) : !data.items.length ? (
-          <Empty title="No documents found" text="Quotations, invoices and attachments appear here as they are created. CRM attachments have no date, so a date range hides them." />
+          <Empty title="No documents found" text="Quotations, invoices and attachments appear here as they are created." />
         ) : (
           <div className="table-scroll">
-            <table className="data">
+            <table className="data docs-table">
               <thead>
                 <tr>
                   <th>Name</th>
@@ -110,11 +110,11 @@ export function Documents() {
               <tbody>
                 {data.items.map((d) => (
                   <tr key={d.key}>
-                    <td>{d.open ? <Link href={d.open} className="textlink">{d.name}</Link> : d.name}</td>
-                    <td className="hide-sm">{d.kind}</td>
-                    <td><Link href={d.parent.href} className="textlink">{d.parent.label}</Link></td>
-                    <td className="hide-sm">{d.date ? dubaiDate(d.date) : "—"}</td>
-                    <td className="num hide-sm">{bytes(d.size)}</td>
+                    <td data-label="Name">{d.open ? <Link href={d.open} className="textlink">{d.name}</Link> : d.name}</td>
+                    <td className="hide-sm" data-label="Type">{d.kind}</td>
+                    <td data-label="Belongs to"><Link href={d.parent.href} className="textlink">{d.parent.label}</Link></td>
+                    <td className="hide-sm" data-label="Date">{d.date ? dubaiDate(d.date) : "—"}</td>
+                    <td className="num hide-sm" data-label="Size">{bytes(d.size)}</td>
                     <td>
                       <a className="btn ghost" href={d.download} aria-label={`Download ${d.name}`} download>
                         <Download size={14} aria-hidden /> Download

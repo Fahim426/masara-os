@@ -81,7 +81,7 @@ export function FinanceChart({
   );
 }
 
-export const donutColors = [
+const donutColors = [
   "var(--forest-700)",
   "var(--brass)",
   "var(--sage)",

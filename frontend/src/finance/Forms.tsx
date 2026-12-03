@@ -30,7 +30,7 @@ export function Field({ label, required, hint, wide, children }: { label: string
 }
 
 export type TxKind = "income" | "expense" | "receipt" | "payment" | "transfer" | "journal" | "opening" | "advance";
-export const txTitles: Record<TxKind, string> = {
+const txTitles: Record<TxKind, string> = {
   income: "Record income",
   expense: "Record expense",
   receipt: "Record customer receipt",

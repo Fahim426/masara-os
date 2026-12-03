@@ -3,7 +3,7 @@ import type { Delivery } from "./projects/api";
 import type { FinanceOverview } from "./finance/api";
 
 export type Status = "live" | "partial" | "planned";
-export interface NavChild {
+interface NavChild {
   label: string;
   href: string;
 }

@@ -8,7 +8,7 @@ joins and presents them; it never posts. A report is a dict::
      sections: [{title, header, rows, numeric}], notes: [...]}
 
 Amounts are plain decimal strings in AED. Dates are Asia/Dubai calendar dates.
-Distinctions the reports keep (see docs/PHASE_6_COMPLETION.md):
+Distinctions the reports keep (see docs/archive/reports/PHASE_6_COMPLETION.md):
 
 * Pipeline estimates are lead values; project budgets are planning figures; both are never revenue.
 * Invoiced is billed, including advances; recognized revenue is the ledger's income accounts;
