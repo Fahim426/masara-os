@@ -17,7 +17,7 @@
 
 ## Last checkpoint
 
-**Phase 7 remediation complete (Git checkpoint: see the commit titled "Phase 7: consolidated security and financial-integrity remediation").** Stop here for independent Codex verification. Do not deploy.
+**Phase 7 remediation complete (Git checkpoint c719108).** Stop here for independent Codex verification. Do not deploy.
 
 - **Done:** both audits were consolidated into register R01–R36 plus N01 (reimbursements) and N02 (transparency); each item is mapped to a fix, a test or a named blocker in the [remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md).
   - Migrations 0009 and 0010 are applied to development and test.
