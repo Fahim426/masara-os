@@ -87,7 +87,7 @@ The browser suite empties the finance tables of the isolated test schema before 
 ## Founder accounts, backups and release checks
 
 ```powershell
-.venv\Scripts\python.exe scripts/backup.py before-change     # encrypted, verified archive of both schemas and the PDF cache
+.venv\Scripts\python.exe scripts/backup.py before-change     # encrypted, verified archive of both local schemas and the PDF cache (--env production on the host)
 .venv\Scripts\python.exe scripts/restore_check.py --env development   # isolated restore drill with reconciliation
 $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe scripts/onboard_founders.py        # idempotent: four founders, retire the rest, seat = Shahin
@@ -95,14 +95,15 @@ $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe -m backend.recovery --activate shahin@masaraai.com   # individual activation code (private file)
 .venv\Scripts\python.exe -m backend.recovery fahim@masaraai.com              # recovery code; --reset-mfa clears an authenticator
 .venv\Scripts\python.exe scripts/local.py harden            # owner-only ACLs on .local folders (set MASARA_SERVICE_ACCOUNT if needed)
-.venv\Scripts\python.exe scripts/preflight.py               # production gate; exits 1 while blockers remain
+.venv\Scripts\python.exe scripts/preflight.py               # production gate (needs MASARA_ENV set); exits 1 while blockers remain
 ```
 
-`scripts/local.py migrate` applies migrations up to 0010:
+`scripts/local.py migrate` applies migrations up to 0011:
 - 0009: separate auth identity, two-factor, credential epoch, issued-document triggers, file hashes and seat checks
 - 0010: tax-policy reference and cutover date
+- 0011: postings, closes and allocations bound to the seat holder's live session; advances as open items; per-kind document lifecycle; bank references; stored report previews
 
-Until a founder activates an individual password, only Settings works for them. Preflight checks:
+The shared initial password opens no session. Each founder activates with an individual custodian code (`--activate`) on the Activate or reset page. Preflight checks:
 - the exact four-founder roster and the seat holder
 - activation and two-factor for every founder
 - the recorded tax policy and cutover date

@@ -1,6 +1,6 @@
 # MASARA OS · Project status
 
-**Updated 3 December 2026 (Phase 7 remediation complete locally).** Local development only. Nothing is deployed.
+**Updated 3 December 2026 (rule remediation after final verification complete locally).** Local development only. Nothing is deployed.
 
 | Phase | State | Evidence |
 |---|---|---|
@@ -14,31 +14,35 @@
 | Final refinements before Phase 7 | Complete and verified locally · awaiting founder review | [Refinements report](docs/FINAL_REFINEMENTS_REPORT.md) |
 | Pre-production cleanup | Complete and verified locally · awaiting founder review | [Cleanup report](docs/CLEANUP_REPORT.md) |
 | 7 · Security and financial-integrity remediation | Complete and verified locally · **NO-GO for production** until the founder, accountant and hosting blockers are done · awaiting independent Codex verification | [Consolidated remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md) |
+| 7b · Rule remediation after [final verification](docs/FINAL_VERIFICATION_REPORT.md) | Complete locally except R16 · **NO-GO for production** · awaiting independent Codex verification | [Rule remediation report](docs/RULE_REMEDIATION_REPORT.md) |
 
 ## Last checkpoint
 
-**Phase 7 remediation complete (Git checkpoint c719108).** Stop here for independent Codex verification. Do not deploy.
+**Rule remediation committed (see `git log`, message "Rule remediation after final verification").** Stop here for independent Codex verification. Do not deploy.
 
-- **Done:** both audits were consolidated into register R01–R36 plus N01 (reimbursements) and N02 (transparency); each item is mapped to a fix, a test or a named blocker in the [remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md).
-  - Migrations 0009 and 0010 are applied to development and test.
-  - New: an auth DB identity, individual activation, 14-character policy, epoch-bound codes, TOTP two-factor with recovery codes, reauthentication for sensitive actions, encrypted verified backups with a restore drill, a sandboxed offline renderer and verified files.
-  - Billing and ledger fixes: final-invoice ceiling, advance cap, as-of balances, duplicate keys, close gates.
-  - Also added: founder reimbursements and a transparency feed.
-- **Preserved:** existing records (development still holds the same 190 rows), UI, branding, document designs, the React, FastAPI and MySQL modular monolith, and AED 0 software cost. Vitest 5 is a free dev dependency.
+- **Done:**
+  - All 12 failed and 19 partially verified items from the final verification were addressed at the rule level ([report](docs/RULE_REMEDIATION_REPORT.md)).
+  - Advances are now allocated open items.
+  - The database binds posting, closing and settlement to the seat holder's live session and takes the finance lock.
+  - Each document kind has its own lifecycle trigger, with frozen fields.
+  - Cash duplicates are detected across billing and finance.
+  - Close requires bank-statement coverage.
+  - Every production posting passes a readiness gate.
+  - Initial accounts open no session.
+  - Report snapshots, verified backup and restore of PDFs and snapshot hashes, and atomic MFA consumption were added.
+- **Migration 0011** is applied to development and test. It is additive, except for the replaced routines and triggers, which are restored on downgrade.
+- **Open software item:** R16. Startup refuses a wrong roster but not the other preflight blockers.
+- **External:** R08, R15, R18, R19, R20, R24 to R27, R30 and R31, owned by founders, the accountant or hosting (see the report).
 - **Verification (sequential):**
-  - Pytest: 132 passed
+  - Pytest: 153 passed
+  - Browser: 16 passed
   - Vitest: 23 passed
-  - Playwright: 15 passed
-  - TypeScript, ESLint and the build: clean
-  - `npm audit`: 0
-  - Restore drill: passed for both schemas
+  - tsc, lint and build: clean
+  - Online `npm audit`: 0
+  - Restore drill: passed for development, test and populated test
   - App restarted; `verify_founders.py` passed
-- **Backups:** `masara-pre-phase7-20261203-182001.backup` (before) and `masara-masara-post-phase7-20261203-190517.backup` (after), both in `.local/backups` with the key in `.local/private/backup.key`.
-- **Blockers (NO-GO):** B1–B9 in the report.
-  - Founders: activate individual passwords and enrol 2FA.
-  - Accountant: record the tax-policy reference and the cutover date.
-  - Hosting: scanner, off-host backups, ACL on `.local/mysql-data` by its owning account, MySQL release, runtime baseline and production profile.
-  - Founders: accept the residual shared-origin risk and decide on quotation revision drafting.
+- **Backups:** `masara-post-rule-integrity-20261203-210253.backup` and `masara-post-rule-integrity-populated-20261203-210443.backup` in `.local/backups`.
+- **Previous checkpoint:** Phase 7 at c719108. Its blockers B1 to B9 still apply.
 
 ## History
 

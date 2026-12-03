@@ -16,6 +16,9 @@ Distinctions the reports keep (see docs/archive/reports/PHASE_6_COMPLETION.md):
 """
 
 import csv
+import hashlib
+import json
+import secrets
 import io
 import re
 import zipfile
@@ -159,9 +162,16 @@ def credit_notes_between(db, start, end):
 
 
 def receipts_between(db, start, end):
-    reversed_ids = select(events.c.reverses).where(events.c.reverses.is_not(None))
-    return q(db.scalar(select(func.coalesce(func.sum(payments.c.amount), 0)).where(
-        payments.c.effective_date >= start, payments.c.effective_date <= end, payments.c.event_id.notin_(reversed_ids))))
+    """Customer receipts dated in the range less receipts reversed by reversals dated in the range.
+
+    A later reversal is reported in its own month, so an earlier month never changes."""
+    received = db.scalar(select(func.coalesce(func.sum(payments.c.amount), 0)).where(
+        payments.c.effective_date >= start, payments.c.effective_date <= end))
+    reversed_ = db.scalar(
+        select(func.coalesce(func.sum(payments.c.amount), 0))
+        .select_from(payments.join(events, events.c.reverses == payments.c.event_id))
+        .where(events.c.effective_date >= start, events.c.effective_date <= end))
+    return q(received) - q(reversed_)
 
 
 def invoice_rows(db, as_of):
@@ -390,7 +400,8 @@ def payments_received(db, u, p):
     rows_, total = [], ZERO
     for r in db.execute(select(payments, counterparties.c.name.label("customer")).join(counterparties, counterparties.c.id == payments.c.counterparty_id)
                         .where(payments.c.effective_date >= start, payments.c.effective_date <= end).order_by(payments.c.effective_date, payments.c.id)).mappings():
-        rev = bool(db.scalar(select(events.c.id).where(events.c.reverses == r["event_id"])))
+        # Reversed as at the end of the reporting range; a later reversal does not change this period.
+        rev = bool(db.scalar(select(events.c.id).where(events.c.reverses == r["event_id"], events.c.effective_date <= end)))
         if not rev:
             total += q(r["amount"])
         rows_.append([r["number"], fmt_date(r["effective_date"]), r["customer"], r["method"].title(), r["reference"], s(r["amount"]), s(q(r["amount"]) - q(r["advance_amount"])), s(r["advance_amount"]), "Reversed" if rev else "Posted"])
@@ -407,8 +418,18 @@ def project_profitability_report(db, u, p):
     rows_, totals = [], [ZERO] * 5
     for pr in db.execute(select(projects).where(projects.c.archived == False).order_by(projects.c.id)).mappings():
         led = ledger.get(pr["id"], {})
-        quoted = q(db.scalar(select(func.coalesce(func.sum(documents.c.total), 0)).where(documents.c.kind == "quotation", documents.c.status == "accepted", documents.c.project_id == pr["id"])))
-        invoiced = q(db.scalar(select(func.coalesce(func.sum(documents.c.amount_due), 0)).where(documents.c.kind == "invoice", documents.c.status == "issued", documents.c.project_id == pr["id"], documents.c.issue_date >= start, documents.c.issue_date <= end)))
+        quoted = q(db.scalar(select(func.coalesce(func.sum(documents.c.total), 0)).where(
+            documents.c.kind == "quotation", documents.c.status == "accepted", documents.c.project_id == pr["id"], documents.c.accepted_on <= end)))
+        # New billing as at the period: invoices issued in it (whatever their status today) less voids
+        # whose reversal is dated in it, matching the revenue-recognition report.
+        invoiced = q(db.scalar(select(func.coalesce(func.sum(documents.c.amount_due), 0)).where(
+            documents.c.kind == "invoice", documents.c.status.in_(("issued", "void")), documents.c.event_id.is_not(None),
+            documents.c.project_id == pr["id"], documents.c.issue_date >= start, documents.c.issue_date <= end)))
+        invoiced -= q(db.scalar(
+            select(func.coalesce(func.sum(documents.c.amount_due), 0))
+            .select_from(documents.join(events, events.c.reverses == documents.c.event_id))
+            .where(documents.c.kind == "invoice", documents.c.status == "void", documents.c.project_id == pr["id"],
+                   events.c.effective_date >= start, events.c.effective_date <= end)))
         income, costs = Decimal(led.get("income", "0")), Decimal(led.get("costs", "0"))
         budget = q(pr["budget"]) if pr["budget"] is not None else None
         if not (income or costs or invoiced or quoted or pr["status"] in P.ACTIVE):
@@ -541,16 +562,42 @@ def catalog(ctx=Depends(reader)):
 
 @router.get("/run/{key}")
 def run(key: str, start: date | None = None, end: date | None = None, as_of: date | None = None, account_id: int | None = None, project_id: int | None = None,
-        q_: str | None = Query(None, alias="q", max_length=120), ctx=Depends(reader)):
+        q_: str | None = Query(None, alias="q", max_length=120), ctx=Depends(reader), snapshot: bool = True):
     db, u = ctx
-    rep = run_report(db, u, key, params(start, end, as_of, account_id, project_id))
+    p = params(start, end, as_of, account_id, project_id)
+    rep = run_report(db, u, key, p)
     if q_:
         needle = q_.lower()
         for sec in rep["sections"]:
             sec["rows"] = [r for r in sec["rows"] if any(needle in str(c).lower() for c in r)]
         rep["filtered"] = q_
     record(db, "reports.run." + key, u["id"])
+    if snapshot:
+        rep["snapshot"] = store_snapshot(db, u, key, p, rep)
     return rep
+
+
+def store_snapshot(db, u, key, p, rep):
+    from migrations.runtime_v7 import report_snapshots
+
+    token = secrets.token_hex(16)
+    body = json.dumps(rep, sort_keys=True, ensure_ascii=False)
+    db.execute(report_snapshots.insert().values(
+        token=token, kind=key, params=jsonable_encoder(p), data=rep, digest=hashlib.sha256(body.encode()).hexdigest(),
+        created_by=u["id"], created_at=now()))
+    return token
+
+
+def stored_snapshot(db, key, token):
+    from migrations.runtime_v7 import report_snapshots
+
+    row = db.execute(select(report_snapshots).where(report_snapshots.c.token == token)).mappings().first()
+    if row is None or row["kind"] != key:
+        fail(404, "That report preview is no longer available. Run the report again")
+    data = row["data"] if isinstance(row["data"], dict) else json.loads(row["data"])
+    if hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest() != row["digest"]:
+        fail(409, "The stored report preview failed its integrity check")
+    return data
 
 
 # ---------- exports: CSV, Excel and PDF ----------
@@ -631,16 +678,20 @@ def xlsx_bytes(rep) -> bytes:
 
 @router.get("/export/{key}")
 def export(key: str, format: str = Query(pattern="^(csv|xlsx|pdf)$"), start: date | None = None, end: date | None = None, as_of: date | None = None,
-           account_id: int | None = None, project_id: int | None = None, q_: str | None = Query(None, alias="q", max_length=120), ctx=Depends(reader)):
+           account_id: int | None = None, project_id: int | None = None, q_: str | None = Query(None, alias="q", max_length=120),
+           snapshot: str | None = Query(None, pattern="^[0-9a-f]{32}$"), ctx=Depends(reader)):
+    """Export the previewed report exactly as shown (``snapshot`` from the preview); without one the
+    report is run now. The database transaction is released before any PDF rendering."""
     db, u = ctx
-    rep = run(key, start, end, as_of, account_id, project_id, q_, ctx)
+    rep = stored_snapshot(db, key, snapshot) if snapshot else run(key, start, end, as_of, account_id, project_id, q_, ctx, snapshot=False)
     stem = f"masara-{key}-{rep['period'].get('end') or today().isoformat()}"
-    record(db, f"reports.export.{key}.{format}", u["id"])
+    record(db, f"reports.export.{key}.{format}", u["id"], detail=f"snapshot {snapshot}" if snapshot else "")
     if format == "csv":
         return Response(csv_bytes(rep), media_type="text/csv", headers={"Content-Disposition": f"attachment; filename={stem}.csv"})
     if format == "xlsx":
         return Response(xlsx_bytes(rep), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f"attachment; filename={stem}.xlsx"})
     html = docrender.render_report_html(rep, B.company_block(B.profile(db)))
+    db.commit()  # release the read snapshot before waiting on the renderer
     return Response(docrender.render_pdf(html), media_type="application/pdf", headers={"Content-Disposition": f"attachment; filename={stem}.pdf", "X-Content-Type-Options": "nosniff"})
 
 

@@ -33,3 +33,18 @@ from migrations.runtime_v5 import (  # noqa: E402
 )
 
 crm_events = T["crm_events"]
+
+# Revision 0011: stored report previews (exports render exactly what was previewed).
+from sqlalchemy import JSON as _JSON, DateTime as _DateTime, Integer as _Integer, Table as _Table  # noqa: E402
+
+report_snapshots = _Table(
+    "report_snapshots", meta,
+    _Column("id", _Integer, primary_key=True),
+    _Column("token", _String(64), nullable=False, unique=True),
+    _Column("kind", _String(40), nullable=False),
+    _Column("params", _JSON, nullable=False),
+    _Column("data", _JSON, nullable=False),
+    _Column("digest", _String(64), nullable=False),
+    _Column("created_by", _Integer, nullable=False),
+    _Column("created_at", _DateTime, nullable=False),
+)

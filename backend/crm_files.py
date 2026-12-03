@@ -2,7 +2,7 @@
 
 Every upload route authenticates the founder (session, origin, CSRF) *before* calling
 ``read_upload``; business locks are taken only after the bytes are validated and scanned.
-Scanning fails closed: Windows Defender on Windows, ClamAV (``clamdscan``/``clamscan``) elsewhere,
+Every accepted type, plain text included, is scanned. Scanning fails closed: Windows Defender on Windows, ClamAV (``clamdscan``/``clamscan``) elsewhere,
 or the executable named in ``MASARA_SCANNER``.
 """
 
@@ -67,7 +67,6 @@ def validate(name, content):
             pass
         if not valid:
             raise HTTPException(422, "Plain UTF-8 text required")
-        return
     if suffix == ".pdf":
         valid = content.startswith(b"%PDF-") and b"%%EOF" in content[-1024:]
     if suffix == ".png":

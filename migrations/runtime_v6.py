@@ -37,3 +37,8 @@ statements, bank_lines, matches, match_members = (
 )
 finance_files = T["finance_files"]
 clients, projects, users_table = T["parties"], T["projects"], T["users"]
+
+# Revision 0011: external bank reference for cross-route duplicate detection.
+from sqlalchemy import String as _String  # noqa: E402
+
+events.append_column(Column("bank_reference", _String(80), nullable=True))

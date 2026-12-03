@@ -330,6 +330,66 @@ def check_lines(db, kind, rows):
     return debit
 
 
+def readiness_gate(db, kind, d: date):
+    """Production books start at the recorded cutover under a recorded, accountant-approved tax policy.
+
+    Only opening balances may be dated before the cutover. The policy content itself is the
+    accountant's decision; this only refuses postings until it is recorded."""
+    from .config import PRODUCTION
+
+    if not PRODUCTION:
+        return
+    from migrations.runtime_v7 import company_profile
+
+    p = db.execute(select(company_profile.c.tax_policy_ref, company_profile.c.cutover_date).where(company_profile.c.id == 1)).first()
+    if p is None or not p.tax_policy_ref or not p.cutover_date:
+        fail(409, "Record the accountant-approved tax policy reference and the cutover date in the company profile before posting")
+    if d < p.cutover_date and kind != "opening":
+        fail(422, f"Postings before the cutover date {p.cutover_date.isoformat()} belong to the previous books. Use opening balances")
+
+
+def norm_ref(value):
+    return " ".join((value or "").split()).lower()[:80]
+
+
+CASH_EXEMPT = ("transfer", "reversal", "opening")
+
+
+def cash_duplicate(db, kind, rows, d: date, counterparty_id, bank_ref):
+    """One bank movement is recorded once, whichever route records it.
+
+    A cash line matches a live (unreversed) cash movement on the same account, side, amount and
+    date when both carry the same bank reference, or when neither has a reference and both are for
+    the same customer or supplier. Transfers, openings and reversals are not movements to match."""
+    if kind in CASH_EXEMPT:
+        return
+    from migrations.runtime_v7 import payments
+
+    for l in rows:
+        a = account(db, l.account_id)
+        if a["control"] not in CASH_CONTROLS:
+            continue
+        side = lines.c.debit if l.debit > 0 else lines.c.credit
+        amount = l.debit if l.debit > 0 else l.credit
+        reversed_ids = select(events.c.reverses).where(events.c.reverses.is_not(None))
+        found = db.execute(
+            select(events.c.number, events.c.reference, events.c.bank_reference, events.c.counterparty_id,
+                   payments.c.reference.label("pay_ref"), payments.c.id.label("pay_id"))
+            .select_from(lines)
+            .join(entries, entries.c.id == lines.c.entry_id)
+            .join(events, events.c.id == entries.c.event_id)
+            .outerjoin(payments, payments.c.event_id == events.c.id)
+            .where(lines.c.account_id == l.account_id, side == amount, entries.c.effective_date == d,
+                   events.c.kind.notin_(CASH_EXEMPT), events.c.id.notin_(reversed_ids))
+        ).mappings().all()
+        for f in found:
+            other = f["bank_reference"] if f["bank_reference"] is not None else norm_ref(f["pay_ref"] if f["pay_id"] else f["reference"])
+            if (bank_ref and other == bank_ref) or (not bank_ref and not other and f["counterparty_id"] == counterparty_id):
+                fail(409, f"This bank movement (AED {s(amount)} on {d.isoformat()}"
+                          + (f", reference {bank_ref}" if bank_ref else "") + f") is already recorded as {f['number']}. "
+                          "Record it once; if it is a separate movement, enter its own bank reference.")
+
+
 def gateway_error(err: DBAPIError):
     code = getattr(err.orig, "args", [None])[0]
     message = str(getattr(err.orig, "args", ["", ""])[1]) if code else ""
@@ -363,6 +423,7 @@ def post(
     subscription_id=None,
     source=None,
     payload=None,
+    bank_reference=None,
 ):
     if kind not in KINDS:
         fail(422, "Unsupported financial event")
@@ -370,8 +431,13 @@ def post(
         fail(422, "Future-dated postings are not allowed")
     if source and source[0] not in SOURCE_KINDS:
         fail(422, "Unsupported source document")
+    readiness_gate(db, kind, d)
     ensure_period(db, d)
     total = check_lines(db, kind, rows)
+    if kind == "opening" and any(l.debit > 0 and account(db, l.account_id)["control"] == "advance" for l in rows):
+        fail(422, "Opening customer advances are credits. Record the advance itself, not its use")
+    bank_ref = norm_ref(reference if bank_reference is None else bank_reference)
+    cash_duplicate(db, kind, rows, d, counterparty_id, bank_ref)
     if not dedupe_base and kind in AUTO_KEYED and not reverses:
         dedupe_base = auto_key(kind, rows, counterparty_id, cash_account_id, d)
     key = dedupe(db, dedupe_base)
@@ -395,6 +461,7 @@ def post(
         reverses=reverses,
         request_id=request_id,
         subscription_id=subscription_id,
+        bank_reference=bank_ref,
         source_type=source[0] if source else None,
         source_id=source[1] if source else None,
         prepared_by=u["id"],
@@ -500,8 +567,8 @@ def settle(db, u, debit_line, credit_line, amount, d: date, event_id=None):
     dl, cl = line_with_entry(db, debit_line), line_with_entry(db, credit_line)
     if dl["debit"] <= 0 or cl["credit"] <= 0:
         fail(422, "Allocate a debit item against a credit item")
-    if dl["account_id"] != cl["account_id"] or dl["control"] not in ("receivable", "payable"):
-        fail(422, "Both items must be on the same receivable or payable account")
+    if dl["account_id"] != cl["account_id"] or dl["control"] not in PARTY_CONTROLS:
+        fail(422, "Both items must be on the same receivable, payable or advance account")
     if dl["counterparty_id"] != cl["counterparty_id"]:
         fail(422, "Both items must belong to the same customer or supplier")
     if d < max(dl["effective_date"], cl["effective_date"]):
@@ -648,6 +715,45 @@ def advance_balance(db, counterparty_id, as_of=None):
     return q(db.scalar(stmt))
 
 
+def advance_sources(db, counterparty_id, d: date, only_events=None, exclude_events=()):
+    """Advance credit items (money held for the customer) open at ``d``, oldest first, with capacity."""
+    adv = control_account(db, "advance")
+    stmt = (
+        select(lines.c.id)
+        .join(entries, entries.c.id == lines.c.entry_id)
+        .where(lines.c.account_id == adv["id"], lines.c.counterparty_id == counterparty_id, lines.c.credit > 0,
+               entries.c.effective_date <= d)
+        .order_by(entries.c.effective_date, lines.c.id)
+    )
+    if only_events is not None:
+        if not only_events:
+            return []
+        stmt = stmt.where(entries.c.event_id.in_(list(only_events)))
+    if exclude_events:
+        stmt = stmt.where(entries.c.event_id.notin_(list(exclude_events)))
+    out = []
+    for line_id in db.scalars(stmt):
+        cap = capacity(db, line_id, d)
+        if cap > 0:
+            out.append((line_id, cap))
+    return out
+
+
+def consume_advance(db, u, event_id, sources, d: date):
+    """Allocate the event's advance debit (application, credit or recognition) to specific advances."""
+    debit = next((l for l in entry_lines(db, event_id) if l["control"] == "advance" and l["debit"] > 0), None)
+    if debit is None:
+        return
+    need = q(debit["debit"])
+    for line_id, cap in sources:
+        take = min(cap, need)
+        if take > 0:
+            settle(db, u, debit["id"], line_id, take, d, event_id)
+            need -= take
+    if need > 0:
+        fail(409, f"Only AED {s(q(debit['debit']) - need)} of the customer's advance is available on {d.isoformat()}")
+
+
 # ---------- reversal ----------
 
 
@@ -664,15 +770,17 @@ def reverse(db, u, event_id, d: date, reason: str):
     original = entry_lines(db, event_id)
     compensations = []
     for l in original:
-        if l["control"] in ("receivable", "payable"):
-            active = active_settlements(db, l["id"])
-            if ev["kind"] in ("receipt", "payment"):
-                compensations += active
-            elif active:
-                fail(409, f"Reverse the receipts or payments allocated to {ev['number']} first")
+        if l["control"] not in PARTY_CONTROLS:
+            continue
+        active = active_settlements(db, l["id"])
+        if not active:
+            continue
         if l["control"] == "advance" and l["credit"] > 0:
-            if advance_balance(db, l["counterparty_id"]) < l["credit"]:
-                fail(409, "Part of this advance has been recognized. Reverse the recognition first.")
+            fail(409, f"Part of the advance in {ev['number']} was applied, credited or recognized. Reverse those first.")
+        if l["control"] == "advance" or ev["kind"] in ("receipt", "payment"):
+            compensations += active
+        else:
+            fail(409, f"Reverse the receipts or payments allocated to {ev['number']} first")
     if ev["kind"] == "expense" and db.scalar(select(prepaid.c.id).where(prepaid.c.event_id == event_id)):
         sid = db.scalar(select(prepaid.c.id).where(prepaid.c.event_id == event_id))
         if recognized_months(db, sid):
@@ -714,7 +822,7 @@ def reverse(db, u, event_id, d: date, reason: str):
         compensate(db, u, settlement, d, result["id"])
     new = entry_lines(db, result["id"])
     for old, mirror in zip(original, new):
-        if old["control"] in ("receivable", "payable"):
+        if old["control"] in PARTY_CONTROLS:
             debit, credit = (old, mirror) if old["debit"] > 0 else (mirror, old)
             settle(db, u, debit["id"], credit["id"], old["debit"] + old["credit"], d, result["id"])
     if ev["request_id"]:

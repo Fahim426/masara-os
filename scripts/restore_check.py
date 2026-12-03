@@ -5,14 +5,17 @@ Usage:  .venv\Scripts\python.exe scripts/restore_check.py [archive] [--env devel
 Decrypts the archive (latest when omitted), checks every digest, restores the chosen schema into
 ``masara_restore_drill`` with the custodian account, then verifies: row counts equal the manifest,
 every financial event has exactly one balanced journal, journals balance in total, allocations
-never exceed their items, issued documents keep their snapshot hash, cached PDFs match the
-recorded digests. Restored sessions and recovery tokens are revoked. The scratch schema is
-dropped afterwards unless --keep. Exits non-zero on any failure. Live schemas are never touched.
+never exceed their items, every issued document's snapshot re-hashes to its recorded hash, and
+every PDF digest recorded in the database has its file in the archive, which is restored to a
+scratch folder and re-read to match. Restored sessions and recovery tokens are revoked. The
+scratch schema and folder are dropped afterwards unless --keep. Exits non-zero on any failure.
+Live schemas and the live document folder are never touched.
 """
 
 import hashlib
 import json
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +25,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from backup import HIDDEN, OUT, PRIVATE, mysql_bin, open_archive, option_file  # noqa: E402
 
 SCRATCH = "masara_restore_drill"
+SCRATCH_DOCS = PRIVATE.parent / "restore-drill" / "documents"
 
 
 def main(argv):
@@ -70,12 +74,25 @@ def main(argv):
                 c.execute(query)
                 if c.fetchone()[0]:
                     failures.append(label)
+            c.execute("SELECT number, snapshot, snapshot_hash FROM documents WHERE status<>'draft' AND snapshot IS NOT NULL")
+            for number, snap, recorded in c.fetchall():
+                again = hashlib.sha256(json.dumps(json.loads(snap), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+                if again != recorded:
+                    failures.append(f"document {number}: snapshot does not re-hash to its recorded hash")
             c.execute("SELECT id, pdf_sha256 FROM documents WHERE pdf_sha256 IS NOT NULL")
             cached = {f"documents/{env}/{i}.pdf": d for i, d in c.fetchall()}
+            published = SCRATCH_DOCS / env
+            shutil.rmtree(SCRATCH_DOCS, ignore_errors=True)
+            published.mkdir(parents=True)
             for name, digest in cached.items():
                 data = members.get(name)
-                if data is not None and hashlib.sha256(data).hexdigest() != digest:
-                    failures.append(f"cached PDF {name} differs from its recorded digest")
+                if data is None:
+                    failures.append(f"issued PDF {name} is recorded in the database but missing from the archive")
+                    continue
+                path = published / pathlib.PurePosixPath(name).name
+                path.write_bytes(data)
+                if hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    failures.append(f"restored PDF {name} differs from its recorded digest")
             c.execute("DELETE FROM sessions")
             c.execute("DELETE FROM identity_tokens")
             c.execute("SELECT COALESCE(SUM(debit),0), COUNT(*) FROM journal_lines")
@@ -84,10 +101,12 @@ def main(argv):
         if not keep:
             with root.cursor() as c:
                 c.execute(f"DROP DATABASE IF EXISTS {SCRATCH}")
+            shutil.rmtree(SCRATCH_DOCS.parent, ignore_errors=True)
         root.close()
     elapsed = time.monotonic() - started
     print(f"archive {archive.name} · schema {schema} → {SCRATCH} · {sum(expected.values())} rows · "
-          f"{lines} journal lines, debits = credits = AED {total} · restore {restored_at - started:.1f}s · total {elapsed:.1f}s")
+          f"{lines} journal lines, debits = credits = AED {total} · {len(cached)} issued PDF(s) restored and verified · "
+          f"restore {restored_at - started:.1f}s · total {elapsed:.1f}s")
     for f in failures:
         print("FAIL:", f)
     print("restore drill passed" if not failures else f"restore drill FAILED ({len(failures)})")

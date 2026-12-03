@@ -16,6 +16,7 @@ from sqlalchemy.exc import DBAPIError
 from backend.config import ORIGIN, PREFIX, db_url
 from backend.crm import today
 from backend.main import app
+from backend.security import COOKIE
 from migrations.crm_v3 import tables as crm_tables
 from migrations.projects_v5 import tables as project_tables
 from conftest import sign_in
@@ -246,12 +247,27 @@ def test_golden_ledger_reconciles(books, admin_db):
     assert csv_tb.status_code == 200 and "69400.00" in csv_tb.text and "Provisional" in csv_tb.text
 
 
+def cover_statement(founder, account_id, start, end, reference, balance="0.00"):
+    """Import and finalize a statement with no cleared lines: every book movement stays uncleared."""
+    st = founder.ok("/statements", {"account_id": account_id, "reference": reference, "start_date": start, "end_date": end,
+                                    "opening": balance, "closing": balance, "lines": []})
+    founder.ok(f"/statements/{st['id']}/finalize", {}, status=200)
+    return st
+
+
 def test_period_close_locks_and_reversal_moves_forward(books, admin_db):
     nora, amir, leila, ids, cats = books
     g = build_golden(nora, amir, ids, cats)
     periods = {p["start_date"]: p for p in nora.data("/periods")}
     assert set(periods) >= {"2026-09-01", "2026-10-01", "2026-11-01"}
     assert nora.post(f"/periods/{periods['2026-10-01']['id']}/close").status_code == 409  # September first
+    # A month with bank activity cannot close until finalized statements cover every day of it.
+    uncovered = nora.post(f"/periods/{periods['2026-09-01']['id']}/close")
+    assert uncovered.status_code == 409 and "1010" in uncovered.json()["detail"]
+    cover_statement(nora, ids["1010"], "2026-09-01", "2026-09-15", "SEP-A", "50000.00")
+    gap = nora.post(f"/periods/{periods['2026-09-01']['id']}/close")
+    assert gap.status_code == 409 and "2026-09-16 to 2026-09-30" in gap.json()["detail"]
+    cover_statement(nora, ids["1010"], "2026-09-16", "2026-09-30", "SEP-B", "50000.00")
     closed = nora.post(f"/periods/{periods['2026-09-01']['id']}/close")
     assert closed.status_code == 200, closed.text
     assert closed.json()["checks"]["trial_balance_balanced"]
@@ -367,10 +383,21 @@ def test_database_gateway_is_the_only_ledger_writer(books, admin_db):
             event = db.execute(text("SELECT id FROM finance_events WHERE number='PROBE-1'")).scalar()
             db.execute(text("INSERT INTO posting_lines(batch,line_no,account_id,debit,credit,memo) VALUES ('b-1',1,:a,10,0,''),('b-1',2,:b,0,9,'')"),
                        {"a": ids["6400"], "b": ids["1010"]})
+            # The runtime identity alone cannot post: the routine needs the seat holder's own live
+            # session on the connection, and the event's preparer must be that same founder.
+            with pytest.raises(DBAPIError) as unbound:
+                db.execute(text("CALL post_entry('b-1', :e)"), {"e": event})
+            assert "signed-in finance founder" in str(unbound.value.orig.args[1])
+            db.execute(text("SET @masara_session = :r"), {"r": leila.c.cookies.get(COOKIE)})
+            with pytest.raises(DBAPIError) as other:
+                db.execute(text("CALL post_entry('b-1', :e)"), {"e": event})
+            assert "signed-in finance founder" in str(other.value.orig.args[1])
+            db.execute(text("SET @masara_session = :r"), {"r": nora.c.cookies.get(COOKIE)})
             with pytest.raises(DBAPIError) as bad:
                 db.execute(text("CALL post_entry('b-1', :e)"), {"e": event})
             assert bad.value.orig.args[0] == 1644 and "equal total debits" in str(bad.value.orig.args[1])
             db.rollback()
+            db.execute(text("SET @masara_session = NULL"))
             assert db.scalar(text("SELECT COUNT(*) FROM posting_lines")) == 0
             assert db.scalar(text("SELECT COUNT(*) FROM finance_events WHERE number='PROBE-1'")) == 0
     finally:

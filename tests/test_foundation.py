@@ -131,7 +131,7 @@ def test_migration(admin_db):
 
     command.upgrade(Config("alembic.ini"), "head")
     with admin_db.connect() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0010"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0011"
         assert {
             "accounts",
             "journal_entries",

@@ -17,6 +17,7 @@ frozen at issue is the single source for previews and PDFs.
 """
 
 import hashlib
+import uuid
 import json
 import os
 import re
@@ -270,37 +271,74 @@ def net_of_credits(db, inv):
     return q(inv["total"]) - credited_total(db, inv["id"])
 
 
+def family_advance_events(db, parent_id):
+    """Postings of the issued advance invoices of one accepted quotation (that family's advances)."""
+    if not parent_id:
+        return []
+    return list(db.scalars(select(documents.c.event_id).where(
+        documents.c.parent_id == parent_id, documents.c.kind == "invoice", documents.c.inv_type == "advance",
+        documents.c.event_id.is_not(None))))
+
+
+def reserved_advance_events(db):
+    """Advance invoices raised against a quotation are earned only by that quotation's own invoices."""
+    return list(db.scalars(select(documents.c.event_id).where(
+        documents.c.kind == "invoice", documents.c.inv_type == "advance", documents.c.parent_id.is_not(None),
+        documents.c.event_id.is_not(None))))
+
+
+def advance_pools(db, parent_id, cp, as_of):
+    """(family, deposits): the quotation's own advances first, then the customer's unreserved deposits."""
+    if not cp:
+        return [], []
+    family = L.advance_sources(db, cp, as_of, only_events=family_advance_events(db, parent_id)) if parent_id else []
+    deposits = L.advance_sources(db, cp, as_of, exclude_events=reserved_advance_events(db))
+    return family, deposits
+
+
 def billing_plan(db, quote):
     """What has been billed against an accepted quotation, and what remains."""
     inv = issued_invoices(db, quote["id"])
     adv = sum((net_of_credits(db, i) for i in inv if i["inv_type"] == "advance"), ZERO)
     ms = sum((net_of_credits(db, i) for i in inv if i["inv_type"] == "milestone"), ZERO)
     final = [i for i in inv if i["inv_type"] == "final"]
-    applied = sum((q(i["advance_applied"]) for i in inv), ZERO)
+    unapplied = ZERO
+    for ev in family_advance_events(db, quote["id"]):
+        line = next((l for l in L.entry_lines(db, ev) if l["control"] == "advance" and l["credit"] > 0), None)
+        unapplied += L.residual(db, line["id"]) if line else ZERO
     total = q(quote["total"])
     return dict(
         quotation_total=s(total), advance_invoiced=s(adv), milestone_invoiced=s(ms),
-        advance_unapplied=s(max(adv - applied, ZERO)),
+        advance_unapplied=s(max(unapplied, ZERO)),
         remaining=s(ZERO if final else max(total - adv - ms, ZERO)), final_issued=bool(final),
     )
 
 
-def figures(db, d, total, cp, requested):
-    """Prior billing and advance application for an invoice, validated against the ledger."""
+def figures(db, d, total, cp, requested, as_of=None):
+    """Prior billing and advance application for an invoice, from the ledger's open advance items.
+
+    A final invoice always applies the whole unapplied advance of its own quotation, so the
+    quotation's advance, milestone and final billing together equal the accepted total. Any
+    further amount requested comes from the customer's unreserved deposits. A milestone applies
+    what is requested, its own quotation's advance first."""
     t = d["inv_type"]
     prior = apply = ZERO
     if t in ("milestone", "final"):
         if t == "final" and d["parent_id"]:
             prior = sum((net_of_credits(db, i) for i in issued_invoices(db, d["parent_id"]) if i["inv_type"] == "milestone" and i["id"] != d["id"]), ZERO)
-        available = L.advance_balance(db, cp) if cp else ZERO
-        if requested is None:
-            suggestion = Decimal(billing_plan(db, doc_row(db, d["parent_id"]))["advance_unapplied"]) if d["parent_id"] else ZERO
-            apply = min(available, suggestion, max(total - prior, ZERO))
+        room = max(total - prior, ZERO)
+        family, deposits = advance_pools(db, d["parent_id"], cp, as_of or today())
+        fam, dep = sum((c for _, c in family), ZERO), sum((c for _, c in deposits), ZERO)
+        if t == "final" and d["parent_id"]:
+            own = min(fam, room)
         else:
-            apply = q(requested)
-        if apply > available:
-            fail(409, f"Only AED {s(available)} of this customer's advance is available to apply")
-        if apply > total - prior:
+            own = min(fam, room if requested is None else q(requested))
+        extra = ZERO if requested is None else max(q(requested) - own, ZERO)
+        if extra > dep:
+            fail(409, f"Only AED {s(fam + dep)} of this customer's advance is available to apply"
+                      + (f" (AED {s(fam)} from this quotation's advance invoices)" if d["parent_id"] else ""))
+        apply = own + extra
+        if apply > room:
             fail(422, "The advance applied cannot exceed the amount being earned on this invoice")
     due = total - prior - apply
     if due < 0:
@@ -349,6 +387,11 @@ def build_snapshot(db, d, lines, *, number=None, draft=False, extra=None):
     snap = dict(kind=kind, number=num, draft=draft, company=company_block(p), lines=items, currency="AED",
                 bill_to=dict(label="Bill to", **(d.get("bill_to") or blank)),
                 subtotal=s(gross), discount_total=s(disc), total=s(net), notes=d.get("notes") or "")
+    if kind != "quotation":
+        # The accountant-approved policy in force when the document was issued. No tax line is
+        # charged by MASARA OS; the policy decides the treatment (see docs/ACCOUNTING_DESIGN.md).
+        snap["policy"] = dict(tax_policy_ref=p.get("tax_policy_ref") or "", cutover_date=str(p.get("cutover_date") or ""),
+                              tax_number=p.get("tax_number") or "", tax_charged="0.00")
     issue = d.get("issue_date") or today()
     sub_rows = [dict(label="Sub total", value=docrender.money(gross))] + ([dict(label="Discount", value="– " + docrender.money(disc))] if disc else [])
     if kind == "quotation":
@@ -630,8 +673,12 @@ def download_pdf(i: int, inline: bool = False, ctx=Depends(reader)):
 
 
 def cached_pdf(db, u, d, page):
-    """Serve the exact bytes that were verified. First render is published atomically and its
-    digest recorded; a cached file that no longer matches is quarantined and re-rendered."""
+    """Serve the exact bytes that were verified.
+
+    The first render is recorded (its digest set once, never replaced) and published atomically. A
+    cached file that no longer matches is quarantined. A re-render is served only if it reproduces
+    the recorded digest; otherwise the original must be restored from backup, because the
+    authoritative bytes of an issued document are never silently replaced."""
     i, expected = d["id"], d["pdf_sha256"]
     path = PDF_DIR / f"{i}.pdf"
     if path.exists():
@@ -640,18 +687,24 @@ def cached_pdf(db, u, d, page):
             return data
         quarantine = PDF_DIR / "quarantine"
         quarantine.mkdir(parents=True, exist_ok=True)
-        os.replace(path, quarantine / f"{i}-{now().strftime('%Y%m%d%H%M%S')}.pdf")
+        os.replace(path, quarantine / f"{i}-{now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}.pdf")
         record(db, "document.pdf.quarantined", u["id"], f"document:{i}", "cached bytes did not match the recorded digest")
     pdf = docrender.render_pdf(page)
+    digest = hashlib.sha256(pdf).hexdigest()
+    if expected and digest != expected:
+        record(db, "document.pdf.unavailable", u["id"], f"document:{i}", "original bytes missing; re-render differs")
+        db.commit()
+        fail(409, f"The original PDF of {d['number']} is unavailable and a fresh render does not match it byte for byte. "
+                  "Restore the original from backup. The issued record itself is unchanged.")
+    if not expected:
+        won = db.execute(documents.update().where(documents.c.id == i, documents.c.pdf_sha256.is_(None)).values(pdf_sha256=digest)).rowcount
+        if not won and db.scalar(select(documents.c.pdf_sha256).where(documents.c.id == i)) != digest:
+            db.rollback()
+            fail(503, "This PDF is being prepared by another request. Retry in a moment.")
     PDF_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = PDF_DIR / f".{i}.{os.getpid()}.tmp"
+    tmp = PDF_DIR / f".{i}.{uuid.uuid4().hex}.tmp"
     tmp.write_bytes(pdf)
     os.replace(tmp, path)
-    digest = hashlib.sha256(pdf).hexdigest()
-    if digest != expected:
-        db.execute(documents.update().where(documents.c.id == i).values(pdf_sha256=digest))
-        if expected:
-            record(db, "document.pdf.rerendered", u["id"], f"document:{i}", "issued snapshot re-rendered; snapshot hash unchanged")
     return pdf
 
 
@@ -803,6 +856,7 @@ def issue_quotation(db, u, d, b):
     if due < issue:
         fail(422, "The validity date cannot be before the quotation date")
     family_accepted(db, d)
+    check_project_party(db, d["project_id"], d["client_id"], d["lead_id"])
     root = doc_row(db, d["group_id"])
     base = root["number"] or next_doc_number(db, "quotation", issue)
     number = base if d["id"] == d["group_id"] else f"{base}-R{d['revision']}"
@@ -1002,7 +1056,11 @@ def issue_invoice(db, u, d, b):
             if net > remaining:
                 fail(409, f"Only AED {s(remaining)} remains to bill on {parent['number']}")
     check_project_party(db, d["project_id"], d["client_id"])
-    prior, apply, due_amount = figures(db, d, net, cp, q(d["advance_applied"]))
+    prior, apply, due_amount = figures(db, d, net, cp, q(d["advance_applied"]), issue)
+    if d["inv_type"] in ("milestone", "final") and (prior, apply) != (q(d["prior_billed"]), q(d["advance_applied"])):
+        fail(409, f"Billing on this quotation or the customer's advance changed since the draft was saved: on {fmt(issue)} "
+                  f"AED {s(prior)} was billed earlier and AED {s(apply)} of advance applies (the draft shows "
+                  f"AED {s(d['prior_billed'])} and AED {s(d['advance_applied'])}). Open and save the draft to review the new figures.")
     revenue = net - prior
     adv, ar, rev = L.control_account(db, "advance"), L.control_account(db, "receivable"), L.by_code(db, "4000")
     number = next_doc_number(db, "invoice", issue)
@@ -1024,6 +1082,9 @@ def issue_invoice(db, u, d, b):
         dedupe_base=f"invoice|{number}", counterparty_id=cp, project_id=pid, treatment="receivable", due_date=due,
         source=("invoice", d["id"]), payload=dict(document=d["id"], type=d["inv_type"]),
     )
+    if apply > 0:
+        family, deposits = advance_pools(db, d["parent_id"], cp, issue)
+        L.consume_advance(db, u, ev["id"], family + deposits, issue)
     d = dict(d, number=number, issue_date=issue, due_date=due, prior_billed=prior, advance_applied=apply, amount_due=due_amount, counterparty_id=cp)
     snap = build_snapshot(db, d, lines, number=number, extra=dict(profile=p, **draft_extra(db, d)))
     db.execute(
@@ -1115,6 +1176,7 @@ def record_payment(b: bm.PaymentIn, request: Request):
             db, u, "receipt", b.date, rows_, description=f"Payment {number} · {cp['name']}", reference=b.reference or number,
             dedupe_base=f"receipt|acct{cash['id']}|{b.reference}" if b.reference else None,
             counterparty_id=cp_id, cash_account_id=cash["id"], treatment="received", payload=jsonable_encoder(b),
+            bank_reference=b.reference or "",
         )
         pid = insert(
             db, payments, number=number, counterparty_id=cp_id, client_id=client_id, cash_account_id=cash["id"], amount=b.amount,
@@ -1213,11 +1275,11 @@ def create_credit_note(b: bm.CreditIn, request: Request):
         if net > creditable:
             fail(409, f"At most AED {s(max(creditable, ZERO))} can still be credited on {inv['number']}")
         cp = inv["counterparty_id"]
+        own_advance = None
         if inv["inv_type"] == "advance":
-            # Only the part of the advance that is still unearned can be credited back to the customer.
-            unearned = min(L.advance_balance(db, cp), L.advance_balance(db, cp, b.date))
-            if inv["parent_id"]:
-                unearned = min(unearned, Decimal(billing_plan(db, doc_row(db, inv["parent_id"]))["advance_unapplied"]))
+            # Only this advance's own unapplied, unrecognized amount can be credited back to the customer.
+            own_advance = next((l for l in L.entry_lines(db, inv["event_id"]) if l["control"] == "advance" and l["credit"] > 0), None)
+            unearned = L.capacity(db, own_advance["id"], b.date) if own_advance else ZERO
             if net > unearned:
                 fail(
                     409,
@@ -1236,6 +1298,8 @@ def create_credit_note(b: bm.CreditIn, request: Request):
             description=f"Credit note {number} against {inv['number']}", reference=number, dedupe_base=f"creditnote|{number}",
             counterparty_id=cp, project_id=inv["project_id"], treatment="credit_note", payload=dict(invoice=inv["id"], reason=b.reason),
         )
+        if own_advance:
+            L.consume_advance(db, u, ev["id"], [(own_advance["id"], net)], b.date)
         own = next(l for l in L.entry_lines(db, ev["id"]) if l["control"] == "receivable")
         line = ar_line(db, inv["event_id"])
         left = q(L.residual(db, line["id"])) if line else ZERO
@@ -1298,6 +1362,7 @@ def refund_credit(i: int, b: bm.RefundIn, request: Request):
             ],
             description=f"Refund of credit {cn['number']}", reference=cn["number"], dedupe_base=f"refund|{cn['number']}|{count + 1}",
             counterparty_id=cn["counterparty_id"], cash_account_id=cash["id"], treatment="refund",
+            bank_reference=f"{cn['number']} refund {count + 1}",
         )
         own = next(l for l in L.entry_lines(db, ev["id"]) if l["control"] == "receivable")
         L.settle(db, u, own["id"], cl["id"], b.amount, max(b.date, cn["issue_date"]), ev["id"])

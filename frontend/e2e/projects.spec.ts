@@ -212,6 +212,8 @@ test("delivery workflow: client → project → team → milestones → tasks �
   await expect(page.getByRole("region", { name: "Project metrics" })).toBeVisible();
   await pair(page, "projects-overview");
   await page.goto("/admin/projects?view=tasks&mine=0");
+  // Project data persists across runs in the test schema, so find this run's task rather than rely on page one.
+  await page.getByRole("searchbox", { name: "Search tasks" }).fill(String(stamp));
   await expect(page.getByText(tasks[2]).first()).toBeVisible();
   await capture(page, "all-tasks-1440");
   await page.goto("/admin/dashboard");

@@ -59,110 +59,119 @@ def item(source, key, name, kind, parent, href, date_, size=None, by=None, open_
     )
 
 
-def billing_items(db, needle, start, end):
+def like(needle, *cols):
+    pattern = f"%{needle}%"
+    return or_(*[func.lower(func.coalesce(c, "")).like(pattern) for c in cols])
+
+
+def window(db, stmt, day, ident, start, end, limit):
+    """Rows of one source, filtered, newest first and cut to ``limit`` in SQL, plus the total count."""
+    if start:
+        stmt = stmt.where(day >= start)
+    if end:
+        stmt = stmt.where(day <= end)
+    total = db.scalar(select(func.count()).select_from(stmt.subquery()))
+    return list(db.execute(stmt.order_by(day.desc(), ident.desc()).limit(limit)).mappings()), total
+
+
+def billing_items(db, needle, start, end, limit):
     day = func.coalesce(documents.c.issue_date, func.date(documents.c.created_at))
+    who = func.coalesce(clients.c.name, func.json_unquote(func.json_extract(documents.c.bill_to, "$.name")), "")
     stmt = (
-        select(documents.c.id, documents.c.kind, documents.c.number, documents.c.title, documents.c.status, documents.c.client_id,
-               documents.c.bill_to, documents.c.revision, day.label("day"))
+        select(documents.c.id, documents.c.kind, documents.c.number, documents.c.title, documents.c.status,
+               who.label("who"), day.label("day"))
+        .outerjoin(clients, clients.c.id == documents.c.client_id)
         .where((documents.c.status != "void") | documents.c.number.is_not(None))
-        .order_by(documents.c.id.desc())
     )
-    names = dict(db.execute(select(clients.c.id, clients.c.name)).all())
+    if needle:
+        kinds = [k for k, label in KINDS.items() if needle in label.lower()]
+        conds = [like(needle, documents.c.number, documents.c.title, who), documents.c.kind.in_(kinds)]
+        if needle in "draft":
+            conds.append(documents.c.number.is_(None))
+        stmt = stmt.where(or_(*conds))
+    found, total = window(db, stmt, day, documents.c.id, start, end, limit)
     out = []
-    for d in db.execute(stmt).mappings():
-        who = names.get(d["client_id"]) or (d["bill_to"] or {}).get("name") or ""
+    for d in found:
         name = (d["number"] or "Draft") + (f" · {d['title']}" if d["title"] else "")
-        if needle and needle not in f"{name} {who} {KINDS[d['kind']]}".lower():
-            continue
-        if (start and (not d["day"] or d["day"] < start)) or (end and (not d["day"] or d["day"] > end)):
-            continue
         out.append(item(
-            "billing", d["id"], name, f"{KINDS[d['kind']]} · {d['status']}", {"label": who or "No client", "href": BILLING_PAGE[d["kind"]]},
+            "billing", d["id"], name, f"{KINDS[d['kind']]} · {d['status']}", {"label": d["who"] or "No client", "href": BILLING_PAGE[d["kind"]]},
             f"{PREFIX}/billing/documents/{d['id']}/pdf", d["day"], open_=f"{BILLING_PAGE[d['kind']]}{'&' if '?' in BILLING_PAGE[d['kind']] else '?'}doc={d['id']}",
         ))
-    return out
+    return out, total
 
 
-def crm_items(db, needle, start, end):
+def crm_items(db, needle, start, end, limit):
     """CRM attachments store no timestamp; the date is that of their audited ``file.attached`` event."""
+    at = (
+        select(func.max(crm_events.c.at))
+        .where(crm_events.c.kind == "file.attached", crm_events.c.summary == crm_files.c.name,
+               crm_events.c.lead_id.is_not_distinct_from(crm_files.c.lead_id),
+               crm_events.c.client_id.is_not_distinct_from(crm_files.c.client_id),
+               crm_events.c.enquiry_id.is_not_distinct_from(crm_files.c.enquiry_id))
+        .correlate(crm_files).scalar_subquery()
+    )
+    day = func.date(at)
     stmt = (
         select(crm_files.c.id, crm_files.c.name, crm_files.c.lead_id, crm_files.c.client_id, crm_files.c.enquiry_id,
-               func.length(crm_files.c.content).label("size"))
-        .order_by(crm_files.c.id.desc())
+               func.length(crm_files.c.content).label("size"), at.label("at"), day.label("day"),
+               clients.c.name.label("client"), leads.c.name.label("lead"))
+        .outerjoin(clients, clients.c.id == crm_files.c.client_id)
+        .outerjoin(leads, leads.c.id == crm_files.c.lead_id)
     )
-    attached = {}
-    for e in db.execute(
-        select(crm_events.c.lead_id, crm_events.c.client_id, crm_events.c.enquiry_id, crm_events.c.summary, func.max(crm_events.c.at).label("at"))
-        .where(crm_events.c.kind == "file.attached")
-        .group_by(crm_events.c.lead_id, crm_events.c.client_id, crm_events.c.enquiry_id, crm_events.c.summary)
-    ).mappings():
-        attached[(e["lead_id"], e["client_id"], e["enquiry_id"], e["summary"])] = e["at"]
-    lead_names = dict(db.execute(select(leads.c.id, leads.c.name)).all())
-    client_names = dict(db.execute(select(clients.c.id, clients.c.name)).all())
+    if needle:
+        conds = [like(needle, crm_files.c.name, clients.c.name, leads.c.name)]
+        if needle in "enquiry":
+            conds.append(crm_files.c.client_id.is_(None) & crm_files.c.lead_id.is_(None))
+        stmt = stmt.where(or_(*conds))
+    found, total = window(db, stmt, day, crm_files.c.id, start, end, limit)
     out = []
-    for f in db.execute(stmt).mappings():
+    for f in found:
         if f["client_id"]:
-            parent = {"label": client_names.get(f["client_id"], "Client"), "href": f"/admin/crm?client={f['client_id']}"}
+            parent = {"label": f["client"] or "Client", "href": f"/admin/crm?client={f['client_id']}"}
         elif f["lead_id"]:
-            parent = {"label": lead_names.get(f["lead_id"], "Lead"), "href": f"/admin/crm?lead={f['lead_id']}"}
+            parent = {"label": f["lead"] or "Lead", "href": f"/admin/crm?lead={f['lead_id']}"}
         else:
             parent = {"label": "Enquiry", "href": "/admin/crm?view=enquiries"}
-        if needle and needle not in f"{f['name']} {parent['label']}".lower():
-            continue
-        at = attached.get((f["lead_id"], f["client_id"], f["enquiry_id"], f["name"]))
-        d = day_of(at) if at else None
-        if (start or end) and (d is None or (start and d < start) or (end and d > end)):
-            continue
-        out.append(item("crm", f["id"], f["name"], "CRM attachment", parent, f"{PREFIX}/crm/files/{f['id']}", at, f["size"]))
-    return out
+        out.append(item("crm", f["id"], f["name"], "CRM attachment", parent, f"{PREFIX}/crm/files/{f['id']}", f["at"], f["size"]))
+    return out, total
 
 
-def project_items(db, needle, start, end):
+def project_items(db, needle, start, end, limit):
+    day = func.date(project_files.c.at)
     stmt = (
         select(project_files.c.id, project_files.c.name, project_files.c.project_id, project_files.c.at, users.c.name.label("by"),
-               func.length(project_files.c.content).label("size"))
+               projects.c.name.label("project"), func.length(project_files.c.content).label("size"))
         .join(users, users.c.id == project_files.c.uploaded_by)
-        .order_by(project_files.c.id.desc())
+        .outerjoin(projects, projects.c.id == project_files.c.project_id)
     )
-    names = dict(db.execute(select(projects.c.id, projects.c.name)).all())
-    out = []
-    for f in db.execute(stmt).mappings():
-        label = names.get(f["project_id"], "Project")
-        if needle and needle not in f"{f['name']} {label} {f['by']}".lower():
-            continue
-        d = day_of(f["at"])
-        if (start and d < start) or (end and d > end):
-            continue
-        out.append(item("project", f["id"], f["name"], "Project file", {"label": label, "href": f"/admin/projects?project={f['project_id']}&tab=files"},
-                        f"{PREFIX}/projects/files/{f['id']}", f["at"], f["size"], f["by"]))
-    return out
+    if needle:
+        stmt = stmt.where(like(needle, project_files.c.name, projects.c.name, users.c.name))
+    found, total = window(db, stmt, day, project_files.c.id, start, end, limit)
+    return [item("project", f["id"], f["name"], "Project file", {"label": f["project"] or "Project", "href": f"/admin/projects?project={f['project_id']}&tab=files"},
+                 f"{PREFIX}/projects/files/{f['id']}", f["at"], f["size"], f["by"]) for f in found], total
 
 
-def finance_items(db, u, needle, start, end):
+def finance_items(db, u, needle, start, end, limit):
+    day = func.date(finance_files.c.at)
+    label = func.if_(finance_files.c.request_id.is_not(None), func.concat("Expense request #", finance_files.c.request_id),
+                     func.concat("Finance event #", finance_files.c.event_id))
     stmt = (
         select(finance_files.c.id, finance_files.c.name, finance_files.c.request_id, finance_files.c.event_id, finance_files.c.at,
-               expense_requests.c.status.label("req_status"), expense_requests.c.claimant_id, expense_requests.c.id.label("req"),
-               users.c.name.label("by"), func.length(finance_files.c.content).label("size"))
+               users.c.name.label("by"), func.length(finance_files.c.content).label("size"), label.label("parent"))
         .join(users, users.c.id == finance_files.c.uploaded_by)
         .join(expense_requests, expense_requests.c.id == finance_files.c.request_id, isouter=True)
-        .order_by(finance_files.c.id.desc())
+        # Another founder's draft expense request stays hidden.
+        .where(or_(finance_files.c.request_id.is_(None), expense_requests.c.status != "draft", expense_requests.c.claimant_id == u["id"]))
     )
+    if needle:
+        stmt = stmt.where(like(needle, finance_files.c.name, label, users.c.name))
+    found, total = window(db, stmt, day, finance_files.c.id, start, end, limit)
     out = []
-    for f in db.execute(stmt).mappings():
-        if f["request_id"] and f["req_status"] == "draft" and f["claimant_id"] != u["id"]:
-            continue
-        parent = (
-            {"label": f"Expense request #{f['request_id']}", "href": "/admin/accounts?view=requests"}
-            if f["request_id"]
-            else {"label": f"Finance event #{f['event_id']}", "href": "/admin/accounts?view=transactions"}
-        )
-        if needle and needle not in f"{f['name']} {parent['label']} {f['by']}".lower():
-            continue
-        d = day_of(f["at"])
-        if (start and d < start) or (end and d > end):
-            continue
-        out.append(item("finance", f["id"], f["name"], "Finance evidence", parent, f"{PREFIX}/finance/files/{f['id']}", f["at"], f["size"], f["by"]))
-    return out
+    for f in found:
+        href = "/admin/accounts?view=requests" if f["request_id"] else "/admin/accounts?view=transactions"
+        out.append(item("finance", f["id"], f["name"], "Finance evidence", {"label": f["parent"], "href": href},
+                        f"{PREFIX}/finance/files/{f['id']}", f["at"], f["size"], f["by"]))
+    return out, total
 
 
 @router.get("")
@@ -175,20 +184,20 @@ def hub(
     size: int = Query(25, ge=1, le=100),
     ctx=Depends(reader),
 ):
+    """Each source is filtered, ordered and cut to the requested page depth in SQL; only that many
+    rows per source are merged, so the hub never loads every stored file."""
     db, u = ctx
     needle = (q_ or "").strip().lower()
     wanted = [source] if source else list(SOURCES)
     if not u["canReadFinance"]:
         wanted = [s for s in wanted if s not in ("billing", "finance")]
-    rows = []
-    if "billing" in wanted:
-        rows += billing_items(db, needle, start, end)
-    if "crm" in wanted:
-        rows += crm_items(db, needle, start, end)
-    if "project" in wanted:
-        rows += project_items(db, needle, start, end)
-    if "finance" in wanted:
-        rows += finance_items(db, u, needle, start, end)
-    rows.sort(key=lambda r: (r["date"] or "", r["key"]), reverse=True)
-    counts = {s: sum(1 for r in rows if r["source"] == s) for s in SOURCES}
-    return {"items": rows[(page - 1) * size : page * size], "total": len(rows), "page": page, "size": size, "counts": counts}
+    limit = page * size
+    rows, counts = [], {s: 0 for s in SOURCES}
+    for name, fn in (("billing", lambda: billing_items(db, needle, start, end, limit)), ("crm", lambda: crm_items(db, needle, start, end, limit)),
+                     ("project", lambda: project_items(db, needle, start, end, limit)), ("finance", lambda: finance_items(db, u, needle, start, end, limit))):
+        if name in wanted:
+            found, counts[name] = fn()
+            rows += found
+    # Same order as each source's SQL cut: newest day first, then newest record.
+    rows.sort(key=lambda r: (r["date"] or "", r["source"], int(r["key"].rsplit("-", 1)[1])), reverse=True)
+    return {"items": rows[(page - 1) * size : page * size], "total": sum(counts.values()), "page": page, "size": size, "counts": counts}

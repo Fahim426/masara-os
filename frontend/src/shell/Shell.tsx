@@ -71,7 +71,7 @@ import { aed, eventLink, fin, requestLink, type Renewal } from "../finance/api";
 
 type BillingNotice = { kind: string; severity: string; title: string; detail: string; href: string };
 type Disclosure = { kind: string; at: string; actor: string; summary: string; request_id?: number; event_id?: number };
-type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number; transparency?: Disclosure[] };
+type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number; transparency?: Disclosure[]; transparency_recent?: number };
 const WEEK = 7 * 24 * 3600 * 1000;
 /** Seat-holder actions every founder is told about: self-approvals, manual journals, opening balances, reversals. */
 const recentDisclosures = (f?: FinanceAlerts) => (f?.transparency || []).filter((d) => Date.now() - Date.parse(d.at + (d.at.endsWith("Z") ? "" : "Z")) < WEEK);
@@ -764,7 +764,7 @@ export function Shell({
     (crm?.my_overdue || 0) +
     (crm?.my_upcoming || 0) +
     (delivery?.reminders.length || 0) +
-    (finance ? finance.renewals.length + finance.approvals + finance.returned + recentDisclosures(finance).length : 0) +
+    (finance ? finance.renewals.length + finance.approvals + finance.returned + (finance.transparency_recent ?? recentDisclosures(finance).length) : 0) +
     billing.length;
   const toggle = () => {
     localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");

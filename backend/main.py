@@ -9,15 +9,21 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, delete, insert, text, update
 from .config import HOSTS, PRODUCTION, ROOT, auth_database, database, PREFIX
-from .schema import users, sessions
+from .schema import identity_tokens, users, sessions
 from .security import (
+    ACTIVATION_MESSAGE,
     COOKIE,
+    DEVICE,
+    DEVICE_DAYS,
+    Denied,
     PENDING,
     b32,
     challenge,
     check_challenge,
     client_ip,
+    device_token,
     identity,
+    known_device,
     new_recovery_codes,
     now,
     digest,
@@ -39,7 +45,34 @@ from .billing import router as billing_router
 from .reports import router as reports_router, home_billing
 from .documents import router as documents_router
 
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+def roster_problems(db):
+    """Production starts only with exactly the four approved founders and the approved seat holder."""
+    from .seed import FOUNDERS
+    from .schema import seat
+
+    expected = {email for email, _, _ in FOUNDERS}
+    active = {r.email: r for r in db.execute(select(users.c.email, users.c.founder, users.c.admin).where(users.c.active == True))}
+    problems = [f"{e} is not active" for e in sorted(expected - active.keys())]
+    problems += [f"{e} is active but not an approved founder" for e in sorted(active.keys() - expected)]
+    problems += [f"{e} is not a founder or is a technical administrator" for e, r in active.items() if e in expected and (not r.founder or r.admin)]
+    holder = db.scalar(select(users.c.email).join(seat, seat.c.holder == users.c.id).where(seat.c.id == 1))
+    if holder != FOUNDERS[0][0]:
+        problems.append(f"the finance seat is held by {holder or 'nobody'}")
+    return problems
+
+
+def startup_check():
+    if not PRODUCTION:
+        return
+    from .config import Session as RuntimeSession
+
+    with RuntimeSession() as db:
+        problems = roster_problems(db)
+    if problems:
+        raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
+
+
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, on_startup=[startup_check])
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 api = APIRouter(prefix=PREFIX)
 opts = dict(secure=True, httponly=True, samesite="strict", path=PREFIX + "/")
@@ -104,22 +137,32 @@ def session_row(adb, request):
 
 
 def second_factor_ok(adb, user, code):
-    """TOTP (no replay) or a single-use recovery code. Updates the replay step / consumes the code."""
+    """TOTP (no replay) or a single-use recovery code.
+
+    Both are consumed by one conditional UPDATE, so two concurrent requests with the same code
+    cannot both succeed: only the one whose update changes the row is accepted."""
     if not code:
         return False
     secret = open_secret(user["mfa_secret"], user["id"])
     step = totp_step(secret, code, user["mfa_last_step"])
     if step:
-        adb.execute(update(users).where(users.c.id == user["id"]).values(mfa_last_step=step))
-        return True
-    stored = list(user["mfa_recovery"] or [])
+        won = adb.execute(update(users).where(users.c.id == user["id"], users.c.mfa_last_step < step).values(mfa_last_step=step)).rowcount
+        return won == 1
     d = recovery_digest(code)
-    if d in stored:
-        stored.remove(d)
-        adb.execute(update(users).where(users.c.id == user["id"]).values(mfa_recovery=stored))
-        record(adb, "mfa.recovery_code.used", user["id"], f"user:{user['id']}", f"{len(stored)} left")
+    won = adb.execute(
+        text("UPDATE users SET mfa_recovery = JSON_REMOVE(mfa_recovery, JSON_UNQUOTE(JSON_SEARCH(mfa_recovery, 'one', :d))) "
+             "WHERE id = :u AND JSON_SEARCH(mfa_recovery, 'one', :d) IS NOT NULL"),
+        {"d": d, "u": user["id"]},
+    ).rowcount
+    if won == 1:
+        left = len(adb.scalar(select(users.c.mfa_recovery).where(users.c.id == user["id"])) or [])
+        record(adb, "mfa.recovery_code.used", user["id"], f"user:{user['id']}", f"{left} left")
         return True
     return False
+
+
+def remember_device(response, email):
+    response.set_cookie(DEVICE, device_token(email), max_age=DEVICE_DAYS * 86400, **opts)
 
 
 @api.get("/auth/challenge")
@@ -133,13 +176,22 @@ def get_challenge(response: Response):
 def login(body: Login, request: Request, response: Response, db=Depends(auth_database)):
     check_challenge(request)
     email = body.email.lower().strip()
-    rate_limit(db, request, ("login:" + email + "|" + client_ip(request), 8), ("login:" + email, 30))
+    # A browser that already completed a full sign-in for this account gets its own bucket, so a
+    # stranger exhausting the account-wide bucket cannot lock the founder out of a known device.
+    device = known_device(request, email)
+    account_bucket = ("login-device:" + email + "|" + device, 8) if device else ("login:" + email, 30)
+    rate_limit(db, request, ("login:" + email + "|" + client_ip(request), 8), account_bucket)
     user = db.execute(select(users).where(users.c.email == email)).mappings().first()
     valid = verify_password(user["password_hash"] if user else dummy, body.password)
     if not valid or not user or not user["active"]:
         record(db, "login.failed", detail=email[:120])
         db.commit()
         raise HTTPException(401, "Email or password is incorrect")
+    if user["password_initial"]:
+        # The shared initial password cannot identify an individual founder: no session is issued.
+        record(db, "login.activation_required", user["id"], f"user:{user['id']}")
+        db.commit()
+        raise Denied(403, ACTIVATION_MESSAGE, "activation")
     db.execute(
         delete(sessions).where(
             (sessions.c.digest == digest(request.cookies.get(COOKIE, ""))) | (sessions.c.created <= now() - 43200)
@@ -151,6 +203,8 @@ def login(body: Login, request: Request, response: Response, db=Depends(auth_dat
     db.commit()
     response.set_cookie(COOKIE, raw, max_age=PENDING if mfa else 43200, **opts)
     response.delete_cookie("masara_challenge", **opts)
+    if not mfa:
+        remember_device(response, email)
     return {"ok": True, "mfa": mfa}
 
 
@@ -178,6 +232,7 @@ def login_second_factor(body: Code, request: Request, response: Response, db=Dep
     db.commit()
     response.set_cookie(COOKIE, raw, max_age=43200, **opts)
     response.delete_cookie("masara_challenge", **opts)
+    remember_device(response, user["email"])
     return {"ok": True}
 
 
@@ -223,7 +278,17 @@ def reset_password(body: Reset, request: Request, db=Depends(auth_database)):
     """Redeem a custodian-issued activation or recovery code (single use, current credential epoch)."""
     check_challenge(request)
     rate_limit(db, request, ("recovery:" + client_ip(request), 8))
-    problem = password_problem("", body.password)
+    owner = db.execute(
+        select(users.c.email, users.c.name, users.c.password_hash)
+        .join(identity_tokens, identity_tokens.c.user_id == users.c.id)
+        .where(identity_tokens.c.digest == digest(body.token), identity_tokens.c.expires > now(),
+               identity_tokens.c.epoch == users.c.credential_epoch, users.c.active == True)
+    ).first()
+    if owner is None:
+        record(db, "recovery.denied")
+        db.commit()
+        raise HTTPException(403, "Invalid or expired code")
+    problem = password_problem(owner.email, body.password, owner.password_hash, owner.name)
     if problem:
         raise HTTPException(422, problem)
     accepted = db.scalar(
@@ -257,7 +322,7 @@ def change_password(body: PasswordChange, request: Request, response: Response, 
         record(db, "password.change.denied", user["id"])
         db.commit()
         raise HTTPException(403, "The current password is incorrect")
-    problem = password_problem(user["email"], body.password, row["password_hash"])
+    problem = password_problem(user["email"], body.password, row["password_hash"], row["name"])
     if problem:
         raise HTTPException(422, problem)
     changed = db.scalar(

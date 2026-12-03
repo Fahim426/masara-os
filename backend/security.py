@@ -16,9 +16,11 @@ from .schema import audit, limits, sessions, users, seat
 hasher = PasswordHasher()
 dummy = hasher.hash(secrets.token_urlsafe(32))
 COOKIE = "__Secure-masara_session"
+DEVICE = "__Secure-masara_device"
 IDLE, ABSOLUTE, PENDING = 1800, 43200, 300
-# Routes a session that still holds the shared initial password may use (first-use activation).
-ACTIVATION_PATHS = ("/me", "/me/password", "/auth/logout", "/auth/reauth")
+DEVICE_DAYS = 90
+ACTIVATION_MESSAGE = ("This account is not activated yet. Use the individual activation code from your workspace "
+                      "custodian on the Activate or reset page to set your own password.")
 
 
 def now():
@@ -72,6 +74,32 @@ def check_challenge(request):
     raise HTTPException(403, "Request token expired")
 
 
+def device_token(email: str) -> str:
+    """Signed marker of a browser that completed a full sign-in for this account."""
+    nonce = secrets.token_hex(12)
+    value = f"{now()}.{nonce}"
+    sig = hmac.new(CONFIG["signing"].encode(), f"device:{email}:{value}".encode(), "sha256").hexdigest()
+    return f"{value}.{sig}"
+
+
+def known_device(request, email: str):
+    """The nonce of a valid device marker for ``email`` (issued in the last 90 days), else None."""
+    fields = request.cookies.get(DEVICE, "").split(".")
+    if len(fields) != 3 or not fields[0].isdigit() or now() - int(fields[0]) > DEVICE_DAYS * 86400:
+        return None
+    sig = hmac.new(CONFIG["signing"].encode(), f"device:{email}:{fields[0]}.{fields[1]}".encode(), "sha256").hexdigest()
+    return fields[1] if hmac.compare_digest(sig, fields[2]) else None
+
+
+def bump(db, value, window=None):
+    """Count one attempt in the fixed ten-minute bucket ``value``; returns the count so far."""
+    window = window if window is not None else now() // 600
+    key = digest(value)
+    query = mysql_insert(limits).values(bucket=key, window=window, attempts=1)
+    db.execute(query.on_duplicate_key_update(attempts=limits.c.attempts + 1))
+    return db.scalar(select(limits.c.attempts).where(limits.c.bucket == key, limits.c.window == window).with_for_update())
+
+
 def rate_limit(db, request, *buckets, ip_cap=60):
     """Fixed ten-minute buckets: the client address plus each ``(key, cap)`` given.
 
@@ -81,14 +109,7 @@ def rate_limit(db, request, *buckets, ip_cap=60):
     db.execute(delete(limits).where(limits.c.window < window - 1))
     pairs = [("ip:" + client_ip(request), ip_cap)] + [(b, 8) if isinstance(b, str) else b for b in buckets]
     for value, limit in pairs:
-        key = digest(value)
-        query = mysql_insert(limits).values(bucket=key, window=window, attempts=1)
-        db.execute(query.on_duplicate_key_update(attempts=limits.c.attempts + 1))
-        count = db.scalar(
-            select(limits.c.attempts)
-            .where(limits.c.bucket == key, limits.c.window == window)
-            .with_for_update()
-        )
+        count = bump(db, value, window)
         if count > limit:
             record(db, "login.throttled")
             db.commit()
@@ -103,7 +124,7 @@ def verify_password(encoded, password):
         return False
 
 
-def password_problem(email, password, current_hash=None):
+def password_problem(email, password, current_hash=None, name=""):
     """One policy for activation, change and recovery. Returns a message or None."""
     if len(password) < 14:
         return "Use at least 14 characters"
@@ -111,7 +132,8 @@ def password_problem(email, password, current_hash=None):
         return "Use at most 256 characters"
     lowered = password.lower()
     local = email.split("@")[0].lower()
-    if local and local in lowered or lowered in ("password1234", "masaraai1234") or "masara" in lowered and len(set(lowered)) < 10:
+    personal = [local] + [part for part in name.lower().replace("-", " ").split() if len(part) >= 3]
+    if any(p and p in lowered for p in personal) or lowered in ("password1234", "masaraai1234") or "masara" in lowered and len(set(lowered)) < 10:
         return "The password is too easy to guess. Avoid your name, the company name and the initial password"
     if len(set(password)) < 6:
         return "Use a more varied password"
@@ -130,8 +152,10 @@ def identity(db, request: Request, write=False, allow_initial=False, fresh=False
 
     * ``write``: requires the exact origin and the session's CSRF token.
     * A session awaiting its second factor is refused everywhere except the MFA step.
-    * A founder still on the shared initial password may only change it (first-use activation)
-      unless ``allow_initial``; the response carries ``X-Account-State: activation``.
+    * An account still on the shared initial password is refused everywhere (``X-Account-State:
+      activation``). Knowing the shared password proves nothing about which founder is present, so
+      activation happens only through an individual custodian code (``/auth/activate``).
+      ``allow_initial`` is accepted for compatibility and no longer widens access.
     * ``fresh``: requires a recent sign-in or reauthentication (``X-Account-State: reauth``).
     """
     raw = request.cookies.get(COOKIE, "")
@@ -151,9 +175,12 @@ def identity(db, request: Request, write=False, allow_initial=False, fresh=False
     ) if raw else None
     t = now()
     if not row or t - row["seen"] >= IDLE or t - row["created"] >= ABSOLUTE or row["stage"] != "full":
-        if row:  # only real sessions that expired or await MFA are recorded; random cookies write nothing
-            record(db, "session.denied", row["id"], f"user:{row['id']}", request.url.path[:120])
-            db.commit()
+        if row:
+            # Only real sessions that expired or await MFA are recorded, at most once per session per
+            # ten-minute window, so repeated requests cannot flood the audit log.
+            if bump(db, "denied:" + sid) == 1:
+                record(db, "session.denied", row["id"], f"user:{row['id']}", "session:" + sid[:16])
+                db.commit()
         raise HTTPException(401, "Sign in required")
     if write:
         if request.headers.get("origin") != ORIGIN or not hmac.compare_digest(
@@ -162,9 +189,8 @@ def identity(db, request: Request, write=False, allow_initial=False, fresh=False
             record(db, "csrf.denied", row["id"], detail=request.url.path[:120])
             db.commit()
             raise HTTPException(403, "Request rejected")
-    path = request.url.path.split("/api/erp/v1", 1)[-1]
-    if row["password_initial"] and not allow_initial and path not in ACTIVATION_PATHS:
-        raise Denied(403, "Activate your account: replace the shared initial password in Settings first", "activation")
+    if row["password_initial"]:
+        raise Denied(403, ACTIVATION_MESSAGE, "activation")
     if fresh and t - row["verified_at"] > REAUTH_SECONDS:
         raise Denied(403, "Confirm your password to continue", "reauth")
     db.execute(text("CALL touch_session(:d)"), {"d": sid})

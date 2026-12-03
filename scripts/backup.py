@@ -1,10 +1,14 @@
 r"""Encrypted, verifiable backup of both local schemas and the issued-document cache.
 
-Usage:  .venv\Scripts\python.exe scripts/backup.py <label>
+Usage:  .venv\Scripts\python.exe scripts/backup.py <label> [--env development --env test | --env production]
         .venv\Scripts\python.exe scripts/backup.py --verify <file>
 
-One archive holds a consistent dump per schema (routines, triggers, BLOBs as hex), every cached
-issued PDF and a manifest with SHA-256 digests and per-table row counts. The archive is sealed
+One archive holds a consistent dump per schema (routines, triggers, BLOBs as hex, one row per
+INSERT), every cached issued PDF and a manifest with SHA-256 digests and per-table row counts.
+Row counts are taken from the dump itself, so they describe the same instant as the data. The
+backup fails if any issued document records a PDF digest whose file is missing or differs.
+Without --env the local development and test schemas are backed up; on the production host pass
+--env production (connection from production-runtime.json). The archive is sealed
 with AES-256-GCM. The key lives in .local/private/backup.key, created on first use; copy it to
 offline custody separately from the archives (losing it makes every archive unreadable).
 Any failed step exits non-zero and leaves no partial archive. Nothing secret is printed.
@@ -57,23 +61,64 @@ def key():
     return data
 
 
-def option_file(directory, user, password):
-    cnf = pathlib.Path(directory) / "client.cnf"
-    cnf.write_text(f"[client]\nuser={user}\npassword={password}\nhost=127.0.0.1\nport=33317\n")
+def option_file(directory, user, password, host="127.0.0.1", port=33317):
+    cnf = pathlib.Path(directory) / f"client-{user}.cnf"
+    cnf.write_text(f"[client]\nuser={user}\npassword={password}\nhost={host}\nport={port}\n")
     return cnf
 
 
-def table_counts(user, password, schema):
-    import pymysql
+def target(env):
+    """Schema name, host and port for an environment (production reads its runtime profile)."""
+    profile = PRIVATE / f"{env}-runtime.json"
+    cfg = json.loads(profile.read_text()) if profile.exists() else {}
+    return cfg.get("db_name") or "masara_phase1_" + env, cfg.get("db_host", "127.0.0.1"), int(cfg.get("db_port", 33317))
 
-    with pymysql.connect(host="127.0.0.1", port=33317, user=user, password=password, database=schema) as conn, conn.cursor() as c:
-        c.execute("SELECT table_name FROM information_schema.tables WHERE table_schema=%s AND table_type='BASE TABLE'", (schema,))
-        names = sorted(r[0] for r in c.fetchall())
-        counts = {}
-        for n in names:
-            c.execute(f"SELECT COUNT(*) FROM `{n}`")
-            counts[n] = c.fetchone()[0]
-        return counts
+
+def sql_values(text_):
+    """Split one dumped ``VALUES (...)`` tuple into Python values (str, None or the raw token)."""
+    out, i, n = [], 0, len(text_)
+    while i < n:
+        ch = text_[i]
+        if ch in " ,":
+            i += 1
+        elif ch == "'":
+            buf, i = [], i + 1
+            while text_[i] != "'":
+                if text_[i] == "\\":
+                    nxt = text_[i + 1]
+                    buf.append({"n": "\n", "r": "\r", "t": "\t", "0": "\0", "Z": "\x1a"}.get(nxt, nxt))
+                    i += 2
+                else:
+                    buf.append(text_[i])
+                    i += 1
+            out.append("".join(buf))
+            i += 1
+        else:
+            j = i
+            while j < n and text_[j] != ",":
+                j += 1
+            token = text_[i:j].strip()
+            out.append(None if token == "NULL" else token)
+            i = j
+    return out
+
+
+def dump_rows(sql: bytes):
+    """(row counts per table, {table: [dict rows]} for documents) read from one dump."""
+    counts, documents = {}, []
+    for raw in sql.split(b"\n"):
+        if raw.startswith(b"CREATE TABLE `"):
+            counts.setdefault(raw.split(b"`")[1].decode(), 0)
+        if not raw.startswith(b"INSERT INTO `"):
+            continue
+        table = raw.split(b"`")[1].decode()
+        counts[table] = counts.get(table, 0) + 1
+        if table == "documents":
+            line = raw.decode("utf-8")
+            cols = [c.strip(" `") for c in line[line.index("(") + 1:line.index(") VALUES (")].split(",")]
+            values = sql_values(line[line.index(") VALUES (") + 10:line.rstrip().rindex(")")])
+            documents.append(dict(zip(cols, values)))
+    return counts, documents
 
 
 def seal(payload: bytes) -> bytes:
@@ -106,31 +151,45 @@ def open_archive(path):
     return manifest, members
 
 
-def create(label):
+def create(label, envs=SCHEMAS):
     cfg = json.loads((PRIVATE / "config.json").read_text())
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     OUT.mkdir(parents=True, exist_ok=True)
     files, manifest = {}, {"created": stamp, "label": label, "schemas": {}, "files": {}}
     dump = mysql_bin("mysqldump")
+    referenced = {}
     with tempfile.TemporaryDirectory(dir=PRIVATE) as tmp:
-        for env in SCHEMAS:
-            user, schema = "migration_" + env, "masara_phase1_" + env
-            cnf = option_file(tmp, user, cfg[user])
+        for env in envs:
+            user = "migration_" + env
+            schema, host, port = target(env)
+            if user not in cfg:
+                raise SystemExit(f"No custodian credentials for {env}")
+            cnf = option_file(tmp, user, cfg[user], host, port)
             out = pathlib.Path(tmp) / f"{schema}.sql"
-            counts = table_counts(user, cfg[user], schema)
             r = subprocess.run(
                 [dump, f"--defaults-extra-file={cnf}", "--single-transaction", "--routines", "--triggers", "--hex-blob",
-                 "--no-tablespaces", "--set-gtid-purged=OFF", schema, f"--result-file={out}"],
+                 "--skip-extended-insert", "--complete-insert", "--no-tablespaces", "--set-gtid-purged=OFF", schema,
+                 f"--result-file={out}"],
                 capture_output=True, text=True, creationflags=HIDDEN,
             )
             if r.returncode or not out.exists() or b"-- Dump completed" not in out.read_bytes()[-200:]:
                 raise SystemExit(f"Dump of {env} failed (exit {r.returncode})")
-            files[f"sql/{schema}.sql"] = out.read_bytes()
+            data = out.read_bytes()
+            counts, documents = dump_rows(data)
+            files[f"sql/{schema}.sql"] = data
             manifest["schemas"][env] = {"schema": schema, "rows": counts}
+            for d in documents:
+                if d.get("pdf_sha256"):
+                    referenced[f"documents/{env}/{d['id']}.pdf"] = d["pdf_sha256"]
     if DOCS.exists():
         for path in sorted(DOCS.rglob("*")):
-            if path.is_file():
+            if path.is_file() and "quarantine" not in path.parts and not path.name.startswith("."):
                 files["documents/" + path.relative_to(DOCS).as_posix()] = path.read_bytes()
+    missing = [n for n, digest in referenced.items() if n not in files or hashlib.sha256(files[n]).hexdigest() != digest]
+    if missing:
+        raise SystemExit(f"{len(missing)} issued PDF(s) recorded in the database are missing or differ from their digest "
+                         f"(first: {missing[0]}). Restore them before backing up; nothing was written.")
+    manifest["pdfs"] = referenced
     manifest["files"] = {n: hashlib.sha256(b).hexdigest() for n, b in files.items()}
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:") as tar:
@@ -138,14 +197,14 @@ def create(label):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
-    target = OUT / f"masara-{label}-{stamp}.backup"
-    partial = target.with_suffix(".partial")
+    archive = OUT / f"masara-{label}-{stamp}.backup"
+    partial = archive.with_suffix(".partial")
     partial.write_bytes(seal(buf.getvalue()))
     open_archive(partial)  # prove it decrypts and every digest matches before publishing it
-    os.replace(partial, target)
+    os.replace(partial, archive)
     rows = {env: sum(m["rows"].values()) for env, m in manifest["schemas"].items()}
-    print(f"backup {target.name} {target.stat().st_size} bytes · files {len(files)} · rows {rows}")
-    return target
+    print(f"backup {archive.name} {archive.stat().st_size} bytes · files {len(files)} · rows {rows}")
+    return archive
 
 
 if __name__ == "__main__":
@@ -153,4 +212,7 @@ if __name__ == "__main__":
         m, members = open_archive(sys.argv[2])
         print(f"verified {pathlib.Path(sys.argv[2]).name}: {len(members)} files, label {m['label']}, created {m['created']}")
     else:
-        create(sys.argv[1] if len(sys.argv) > 1 else "manual")
+        argv = sys.argv[1:]
+        envs = tuple(argv[i + 1] for i, a in enumerate(argv) if a == "--env") or SCHEMAS
+        names = [a for i, a in enumerate(argv) if a != "--env" and (i == 0 or argv[i - 1] != "--env")]
+        create(names[0] if names else "manual", envs)

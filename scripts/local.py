@@ -222,6 +222,8 @@ def setup(config=None):
                 "sessions": "SELECT,INSERT,UPDATE,DELETE",
                 "login_buckets": "SELECT,INSERT,UPDATE,DELETE",
                 "audit_events": "INSERT",
+                # Read-only: lets recovery apply the password policy to the code's own account.
+                "identity_tokens": "SELECT",
             }.items():
                 c.execute(f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'", ("auth_" + env,))
             c.execute(
@@ -293,6 +295,7 @@ def setup(config=None):
                 "payments": "SELECT,INSERT",
                 "payment_allocations": "SELECT,INSERT",
                 "document_events": "SELECT,INSERT",
+                "report_snapshots": "SELECT,INSERT",
             }.items():
                 c.execute(
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",

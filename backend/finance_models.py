@@ -149,7 +149,8 @@ class StatementIn(Model):
     end_date: date
     opening: Balance
     closing: Balance
-    lines: Annotated[list[StatementLineIn], Field(min_length=1, max_length=500)]
+    # A month without bank movements still needs its (empty) statement for the period close.
+    lines: Annotated[list[StatementLineIn], Field(max_length=500)] = []
 
 
 class MatchIn(Model):

@@ -15,7 +15,7 @@ import "../billing/billing.css";
 type Entry = { key: string; group: string; title: string; needs: "range" | "as_of" | "week"; about: string };
 type Card_ = { label: string; value: string; kind: string; note: string };
 type Section = { title: string; header: string[]; rows: string[][]; numeric: number[] };
-type Report = { key: string; title: string; group: string; period: Record<string, string | null>; summary: Card_[]; sections: Section[]; notes?: string[] | string };
+type Report = { key: string; title: string; group: string; period: Record<string, string | null>; summary: Card_[]; sections: Section[]; notes?: string[] | string; snapshot?: string };
 type TimelineItem = { at: string; source: string; kind: string; summary: string; actor: string; ref: { type: string; id: number } };
 function refHref(r: TimelineItem["ref"]) {
   const m: Record<string, string> = { lead: "/admin/crm?lead=", client: "/admin/crm?client=", project: "/admin/projects?project=", quotation: "/admin/quotations?doc=", invoice: "/admin/invoices?doc=", receipt: "/admin/invoices?doc=", credit_note: "/admin/invoices?doc=", finance: "/admin/accounts?event=" };
@@ -146,7 +146,9 @@ function RunReport({ entry, user }: { entry: Entry; user: User }) {
     if (entry.needs !== "as_of" && start > end) return setError("The start date is after the end date.");
     rep<Report>(`/run/${entry.key}?${query}`, user).then(setData).catch((e) => setError((e as Error).message));
   }, [entry.key, entry.needs, query, user, start, end]);
-  const exp = (format: string) => `/api/erp/v1/reports/export/${entry.key}?format=${format}&${query}`;
+  // Exports render the stored preview the founder is looking at; before it loads, the report is run fresh.
+  const exp = (format: string) =>
+    `/api/erp/v1/reports/export/${entry.key}?format=${format}&${query}${data?.snapshot ? `&snapshot=${data.snapshot}` : ""}`;
   return (
     <Card title={entry.title} sub={entry.about} badge={<Badge kind="live">Live</Badge>} action={
       <span className="head-actions">

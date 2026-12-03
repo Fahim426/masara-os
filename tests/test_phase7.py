@@ -19,7 +19,7 @@ from backend.recovery import issue, reset_mfa
 from backend.schema import sessions, users
 from backend.security import now, totp
 from conftest import admin_db, client, accounts, sign_in  # noqa: F401
-from test_finance import F, Founder, books, client_and_project  # noqa: F401
+from test_finance import F, Founder, books, client_and_project, cover_statement  # noqa: F401
 
 B = PREFIX + "/billing"
 D = Decimal
@@ -112,9 +112,17 @@ def test_prepaid_must_be_recognised_before_close(books):
     sched = nora.data("/prepaid")[0]
     end = (first + timedelta(days=32)).replace(day=1) - timedelta(days=1)
     nora.ok(f"/prepaid/{sched['id']}/recognize", {"through": end.isoformat()})
+    cover_statement(nora, ids["1010"], first.isoformat(), end.isoformat(), "PP-STMT")
     assert nora.post(f"/periods/{period['id']}/close").status_code == 200
+    # R07: a recognition in the closed month is corrected by a reversal in the open month (the
+    # reversal records the original kind, 19 characters), then the catch-up recognizes it again.
+    rec = [e for e in nora.data("/events?kind=prepaid_recognition")["items"]][0]
+    rev = nora.ok(f"/events/{rec['id']}/reverse", {"date": t.isoformat(), "reason": "Correct the month"})
+    assert nora.data(f"/events/{rec['id']}")["reversed_by"] == rev["number"]
     later = nora.post(f"/prepaid/{sched['id']}/recognize", {"through": t.isoformat()})  # P5: no longer stuck
-    assert later.status_code in (200, 201, 409) and "closed" not in later.text.lower()
+    assert later.status_code in (200, 201) and "closed" not in later.text.lower(), later.text
+    status = nora.data("/prepaid")[0]
+    assert Decimal(status["recognized"]) + Decimal(status["remaining"]) == Decimal("300.00"), status
 
 
 # ---------- database boundaries (R06, R17) ----------
@@ -269,19 +277,44 @@ def test_sensitive_actions_need_recent_authentication(books, accounts, admin_db)
     nora.ok("/transactions/journal", body)
 
 
-def test_initial_password_allows_only_activation(client, accounts, admin_db):
+def test_initial_password_never_identifies_a_founder(client, accounts, admin_db):
+    """R15: the shared initial password opens no session at all; only an individual custodian code activates."""
     user = accounts[3]
+    with admin_db.connect() as db:
+        original = dict(db.execute(text("SELECT password_hash, credential_epoch FROM users WHERE email=:e"), {"e": user["email"]}).mappings().one())
     try:
         with admin_db.begin() as db:
             db.execute(update(users).where(users.c.email == user["email"]).values(password_initial=True))
-        sign_in(client, user)
-        me = client.get(PREFIX + "/me")
-        assert me.status_code == 200 and me.json()["passwordInitial"] is True
-        blocked = client.get(PREFIX + "/finance/overview")
-        assert blocked.status_code == 403 and blocked.headers.get("x-account-state") == "activation"
-    finally:
+        refused = sign_in(client, user)
+        assert refused.status_code == 403 and refused.headers.get("x-account-state") == "activation"
+        assert client.get(PREFIX + "/me").status_code == 401  # no session was issued
+        with admin_db.connect() as db:
+            assert db.scalar(text("SELECT COUNT(*) FROM sessions s JOIN users u ON u.id=s.user_id WHERE u.email=:e"), {"e": user["email"]}) == 0
+        # A session left over from before (e.g. issued by an older release) opens nothing either,
+        # including the self-service password change that used to activate with the shared password.
         with admin_db.begin() as db:
             db.execute(update(users).where(users.c.email == user["email"]).values(password_initial=False))
+        assert sign_in(client, user).status_code == 200
+        csrf = client.get(PREFIX + "/me").json()["csrf"]
+        with admin_db.begin() as db:
+            db.execute(update(users).where(users.c.email == user["email"]).values(password_initial=True))
+        for r in (client.get(PREFIX + "/me"), client.get(PREFIX + "/me/sessions"),
+                  client.post(PREFIX + "/me/password", json={"current": user["password"], "password": "a-fresh-individual-passphrase"},
+                              headers={"origin": ORIGIN, "x-csrf-token": csrf})):
+            assert r.status_code == 403 and r.headers.get("x-account-state") == "activation"
+        # The individual code activates, under the same policy as any password (name refused).
+        code = issue(user["email"], "activate")
+        weak = client.post(PREFIX + "/auth/activate", json={"token": code, "password": user["email"].split("@")[0] + "-chosen-words-9"}, headers=csrf_headers(client))
+        assert weak.status_code == 422
+        done = client.post(PREFIX + "/auth/activate", json={"token": code, "password": "a-fresh-individual-passphrase"}, headers=csrf_headers(client))
+        assert done.status_code == 200, done.text
+        assert sign_in(client, {**user, "password": "a-fresh-individual-passphrase"}).status_code == 200
+        assert client.get(PREFIX + "/me").json()["passwordInitial"] is False
+    finally:
+        restore_user(admin_db, user["email"], original)
+        with admin_db.begin() as db:
+            db.execute(update(users).where(users.c.email == user["email"]).values(password_initial=False))
+            db.execute(text("DELETE FROM sessions"))
 
 
 def test_codes_die_with_any_credential_change(client, accounts, admin_db):

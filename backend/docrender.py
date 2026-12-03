@@ -322,8 +322,12 @@ def render_pdf(page_html: str) -> bytes:
             keep = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME",
                     "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "PLAYWRIGHT_BROWSERS_PATH"}
             env = {k: v for k, v in os.environ.items() if k.upper() in keep or k.upper().startswith("MASARA_PDF_")}
+            if os.environ.get("MASARA_ENV") == "production":
+                # The Chromium sandbox cannot be switched off in production.
+                env = {k: v for k, v in env.items() if k.upper() not in ("MASARA_PDF_NO_SANDBOX", "MASARA_PDF_DRY_RUN")}
             try:
-                done = subprocess.run([node, str(SCRIPT), str(src), str(out)], capture_output=True, timeout=90, cwd=str(ROOT), env=env)
+                # Working directory is the private temporary folder, not the project.
+                done = subprocess.run([node, str(SCRIPT), str(src), str(out)], capture_output=True, timeout=90, cwd=tmp, env=env)
             except subprocess.TimeoutExpired:
                 raise HTTPException(503, "PDF rendering timed out")
             if done.returncode != 0 or not out.exists() or out.stat().st_size < 1000:

@@ -55,12 +55,13 @@ On route regression revert only the ERP edge change and verify public baselines.
    - `hosts`: `["masaraai.com"]`
    - `db_host` and `db_port`
    - `trusted_proxies`: the edge addresses only
+   - `signing`: at least 32 random characters (request-token signing key)
    - `mfa_key`: 32 random bytes, hex
    - `runtime_production` and `auth_production` credentials
 
-   `MASARA_ENV=production` refuses to start without these, then enables HSTS and mandatory two-factor for the finance seat.
+   `MASARA_ENV=production` refuses to start without these (or when the founder roster is wrong), then enables HSTS and mandatory two-factor for the finance seat. Uploads are refused in production unless a malware scanner is available.
 2. **Founders.** Each founder activates an individual password and enrols two-factor. Shahin holds the seat.
-3. **Statutory values.** The accountant-approved tax-policy reference and the cutover date are recorded in the company profile. Invoice issue is blocked in production until they are.
+3. **Statutory values.** The accountant-approved tax-policy reference and the cutover date are recorded in the company profile. Every posting (not only invoices) is blocked in production until they are; only opening balances may be dated before the cutover.
 4. **Host baseline.** A malware scanner is installed. MySQL runs on a supported release, re-verified with the full suite and restore drill. Node, Python and Edge or Chromium are patched. MySQL and the API run as a dedicated service account named in `MASARA_SERVICE_ACCOUNT`, and `scripts/local.py harden` has been run.
 5. **Backups.** `scripts/backup.py` is scheduled, with the archives and `backup.key` copied off-host under separate custody. `scripts/restore_check.py` is rehearsed and its timings recorded.
 6. **Shared origin.** The founders and the website owner accept the residual risk in the [remediation report](CONSOLIDATED_REMEDIATION_REPORT.md#residual-shared-origin-risk) and enforce on masaraai.com:

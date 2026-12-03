@@ -6,7 +6,8 @@ import { Field } from "../finance/Forms";
  * Account-state guard. The server marks responses with `X-Account-State`:
  * - `reauth`: a sensitive action needs a recent password (and two-factor code). The founder confirms
  *   in a dialog and the original request is sent once more, unchanged.
- * - `activation`: the account still uses the shared initial password; the app shows activation.
+ * - `activation`: the account still uses the shared initial password; the app opens the activation page,
+ *   where the founder redeems their individual custodian code.
  * The browser never decides authority: these are prompts, and the server re-checks every request.
  */
 type Waiter = (ok: boolean) => void;
@@ -22,8 +23,8 @@ export function installGuard() {
   window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await original(input, init);
     const state = response.headers.get("X-Account-State");
-    if (response.status === 403 && state === "activation" && location.pathname !== "/admin/settings") {
-      location.assign("/admin/settings");
+    if (response.status === 403 && state === "activation" && !["/admin/reset", "/admin/login"].includes(location.pathname)) {
+      location.assign("/admin/reset");
     }
     if (response.status === 403 && state === "reauth" && ask) {
       const confirmed = await new Promise<boolean>((resolve) => ask!(resolve));

@@ -46,6 +46,10 @@ def main():
             # Individually activated: the shared initial password no longer opens the account.
             check(True, f"{email}: activated (shared initial password refused)")
             continue
+        if r.status_code == 403 and r.headers.get("x-account-state") == "activation":
+            # Not yet activated: the shared password is recognised but opens no session at all.
+            check(c.get("/api/erp/v1/me").status_code == 401, f"{email}: awaiting individual activation (shared password opens no session)")
+            continue
         if r.status_code != 200:
             check(False, f"{email}: login returned {r.status_code}")
             continue
@@ -57,16 +61,6 @@ def main():
         income = {"date": "2026-12-01", "amount": "10.00", "description": "Verification probe, never posted", "treatment": "received"}
         if not seat:
             income["cash_account_id"] = 0
-        if me.get("passwordInitial"):
-            # First use: everything except activation is locked, for the finance seat too.
-            for label, resp in (
-                ("income posting", c.post("/api/erp/v1/finance/transactions/income", headers=h, json=income)),
-                ("expense requests", c.get("/api/erp/v1/finance/requests")),
-                ("reports", c.get("/api/erp/v1/reports/catalog")),
-            ):
-                check(resp.status_code == 403 and resp.headers.get("x-account-state") == "activation",
-                      f"{email}: {label} locked until activation (403 activation)")
-            continue
         # Activated with the shared password still valid cannot happen; kept for completeness.
         write = c.post("/api/erp/v1/finance/transactions/income", headers=h, json={})
         check((write.status_code == 403) == (not seat), f"{email}: income posting {'reaches validation' if seat else 'refused (403)'}")

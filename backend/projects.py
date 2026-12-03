@@ -455,6 +455,15 @@ def edit_project(i: int, b: pm.ProjectEdit, ctx=Depends(access)):
         fail(422, str(e))
     if "client_id" in data or "lead_id" in data:
         client_lead(db, merged["client_id"], merged["lead_id"])
+    if data.get("client_id") and data["client_id"] != old["client_id"]:
+        from migrations.runtime_v7 import documents
+
+        billed = db.scalar(select(func.count()).select_from(documents).where(
+            documents.c.project_id == i, documents.c.client_id.is_not(None), documents.c.client_id != data["client_id"],
+            documents.c.status.in_(("issued", "accepted")), documents.c.kind.in_(("quotation", "invoice", "credit_note"))))
+        if billed:
+            fail(409, f"This project has {billed} issued quotation(s) or invoice(s) for its current client. "
+                      "Close or credit them first, or start a new project for the other client.")
     if "name" in data and not data["name"]:
         fail(422, "Project name is required")
     who = names(db)

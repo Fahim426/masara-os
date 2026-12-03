@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 from migrations.runtime_v6 import (
@@ -43,7 +43,7 @@ from migrations.runtime_v6 import (
 from .config import PREFIX, engine
 from .crm import command, csv_response, fail, insert, now, out, rows, today
 from .schema import seat, users
-from .security import identity, record
+from .security import COOKIE, identity, record
 from . import finance_models as fm
 from . import ledger as L
 from .ledger import ZERO, Line, q, s
@@ -81,6 +81,10 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True, fresh=F
                     db.commit()
                     fail(403, "Founder access required")
                 db.scalar(select(finance_lock.c.id).where(finance_lock.c.id == 1).with_for_update())
+                # The posting, close and allocation routines accept an actor only with that founder's
+                # own live session on this connection (matched by digest; cleared before commit and
+                # whenever the connection returns to the pool).
+                db.execute(text("SET @masara_session = :raw"), {"raw": request.cookies.get(COOKIE, "")})
                 holder = db.scalar(select(seat.c.holder).where(seat.c.id == 1))
                 u["canWriteFinance"] = holder == u["id"]
                 if seat_required and not u["canWriteFinance"]:
@@ -91,6 +95,7 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True, fresh=F
                     fail(403, "Enable two-factor authentication in Settings before recording financial transactions")
                 work = lambda: jsonable_encoder(fn(db, u))
                 result = command(request, db, u, jsonable_encoder(payload), work) if keyed else work()
+                db.execute(text("SET @masara_session = NULL"))
                 db.commit()
                 return result
             except OperationalError as err:
@@ -282,7 +287,7 @@ def record_income(b: fm.IncomeIn, request: Request):
             description=b.description, reference=b.reference, dedupe_base=base,
             counterparty_id=cp, project_id=b.project_id,
             cash_account_id=b.cash_account_id if b.treatment != "receivable" else None,
-            treatment=b.treatment, due_date=b.due_date, payload=jsonable_encoder(b),
+            treatment=b.treatment, due_date=b.due_date, payload=jsonable_encoder(b), bank_reference=b.reference,
         )
         audit(db, u, "income.posted")
         return ev
@@ -486,10 +491,14 @@ def record_opening(b: fm.JournalIn, request: Request):
 @router.post("/transactions/advance-recognition", status_code=201)
 def recognize_advance(b: fm.AdvanceRecognitionIn, request: Request):
     def run(db, u):
+        from .billing import reserved_advance_events
+
         cp = L.counterparty(db, b.counterparty_id, "customer")
-        available = L.advance_balance(db, cp["id"])
+        sources = L.advance_sources(db, cp["id"], b.date, exclude_events=reserved_advance_events(db))
+        available = sum((c for _, c in sources), ZERO)
         if b.amount > available:
-            fail(409, f"Only AED {s(available)} of this customer's advance is unrecognized")
+            fail(409, f"Only AED {s(available)} of this customer's advance was held and unapplied on {b.date.isoformat()}. "
+                      "Advances invoiced against a quotation are earned through that quotation's invoices.")
         income = L.account(db, b.account_id) if b.account_id else L.by_code(db, "4000")
         if income["kind"] != "income":
             fail(422, "Choose an income account")
@@ -503,6 +512,7 @@ def recognize_advance(b: fm.AdvanceRecognitionIn, request: Request):
             description=b.description or f"Recognize advance · {cp['name']}",
             counterparty_id=cp["id"], project_id=b.project_id, payload=jsonable_encoder(b),
         )
+        L.consume_advance(db, u, ev["id"], sources, b.date)
         audit(db, u, "advance.recognized")
         return ev
 
@@ -991,9 +1001,11 @@ def owed_to_founders(db):
         cp = claimants.get(uid)
         items = [r for r in L.open_items(db, "payable", cp) if r["side"] == "credit"] if cp else []
         on_account = sum((Decimal(r["residual"]) for r in L.open_items(db, "payable", cp) if r["side"] == "debit"), ZERO) if cp else ZERO
+        reversed_ids = select(events.c.reverses).where(events.c.reverses.isnot(None))
         reimbursed = db.scalar(
             select(func.coalesce(func.sum(lines.c.debit), 0)).join(entries, entries.c.id == lines.c.entry_id).join(events, events.c.id == entries.c.event_id)
-            .where(lines.c.counterparty_id == cp, lines.c.account_id == L.control_account(db, "payable")["id"], events.c.kind == "payment")
+            .where(lines.c.counterparty_id == cp, lines.c.account_id == L.control_account(db, "payable")["id"], events.c.kind == "payment",
+                   events.c.id.notin_(reversed_ids))
         ) if cp else ZERO
         out_.append({
             "user_id": uid, "name": name, "counterparty_id": cp,
@@ -1027,6 +1039,9 @@ def reimburse(b: fm.ReimburseIn, request: Request):
             if len(items) != len(wanted):
                 fail(422, "Choose only this founder's open reimbursement items")
         owed = sum((Decimal(r["residual"]) for r in items), ZERO)
+        if not b.line_ids:
+            # Unallocated payments already made to this founder reduce what is still owed.
+            owed -= sum((Decimal(r["residual"]) for r in L.open_items(db, "payable", cp) if r["side"] == "debit"), ZERO) if cp else ZERO
         if not items or owed <= 0:
             fail(409, "Nothing is owed to this founder")
         if b.amount > owed:
@@ -1055,9 +1070,10 @@ def reimburse(b: fm.ReimburseIn, request: Request):
 # ---------- transparency ----------
 
 
-def transparency_feed(db, days=30, limit=25):
+def transparency_feed(db, days=30, limit=None):
     """Seat-holder actions every founder should see: self-approved requests, manual journals and
-    opening balances, reversals of events and of allocations."""
+    opening balances, reversals of events and of allocations. Credit notes are billing documents,
+    not manual journals."""
     since = today() - timedelta(days=days)
     who = names(db)
     items = []
@@ -1071,7 +1087,8 @@ def transparency_feed(db, days=30, limit=25):
     for r in db.execute(
         select(events.c.id, events.c.number, events.c.kind, events.c.description, events.c.reverses, entries.c.posted_by, entries.c.posted_at)
         .join(entries, entries.c.event_id == events.c.id)
-        .where(or_(events.c.kind.in_(("journal", "opening")), events.c.reverses.isnot(None)), entries.c.posted_at >= since)
+        .where(or_(events.c.kind.in_(("journal", "opening")), events.c.reverses.isnot(None)), entries.c.posted_at >= since,
+               or_(events.c.kind != "journal", events.c.treatment != "credit_note"))
     ).mappings():
         kind = "reversal" if r["reverses"] else ("manual_journal" if r["kind"] == "journal" else "opening_balance")
         label = {"reversal": "Reversed an event", "manual_journal": "Posted a manual journal", "opening_balance": "Posted opening balances"}[kind]
@@ -1084,35 +1101,57 @@ def transparency_feed(db, days=30, limit=25):
         items.append({"kind": "allocation_reversal", "at": r["created_at"].isoformat(), "actor": who.get(r["actor"], ""),
                       "summary": f"Reversed an allocation · AED {s(r['amount'])}"})
     items.sort(key=lambda x: x["at"], reverse=True)
-    return items[:limit]
+    return items[:limit] if limit else items
+
+
+def transparency_summary(db):
+    items = transparency_feed(db)
+    week = (now() - timedelta(days=7)).isoformat()
+    counts = {}
+    for i in items:
+        counts[i["kind"]] = counts.get(i["kind"], 0) + 1
+    return {"items": items[:25], "counts": counts, "total": len(items), "recent": sum(1 for i in items if i["at"] >= week)}
 
 
 # ---------- files ----------
 
 
-def authenticated(request: Request):
-    """Session, origin, CSRF and founder checks before any upload byte is read or scanned."""
+def authenticated(request: Request, request_id=None, event_id=None):
+    """Session, origin, CSRF, founder and target authority checks before any upload byte is read or scanned."""
     with Session(engine) as db:
         u = identity(db, request, True)
         if not u["founder"]:
             record(db, "finance.write.denied", u["id"])
             db.commit()
             fail(403, "Founder access required")
+        seat_holder = db.scalar(select(seat.c.holder).where(seat.c.id == 1)) == u["id"]
+        if request_id is not None:
+            r = db.execute(select(expense_requests.c.claimant_id, expense_requests.c.status).where(expense_requests.c.id == request_id)).first()
+            if r is None or (r.status == "draft" and r.claimant_id != u["id"]):
+                fail(404, "Record not found")
+            if r.claimant_id != u["id"] and not seat_holder:
+                record(db, "finance.write.denied", u["id"], f"request:{request_id}", "upload")
+                db.commit()
+                fail(403, "Only the claimant or the finance founder can attach evidence")
+        if event_id is not None and not seat_holder:
+            record(db, "finance.write.denied", u["id"], f"event:{event_id}", "upload")
+            db.commit()
+            fail(403, "Only the designated finance founder can do this")
         db.commit()
 
 
-async def read_upload(request: Request):
+async def read_upload(request: Request, request_id=None, event_id=None):
     from starlette.concurrency import run_in_threadpool
     from .crm_files import read_upload as read_checked
 
-    await run_in_threadpool(authenticated, request)
+    await run_in_threadpool(authenticated, request, request_id, event_id)
     name, content, _ = await read_checked(request)
     return name, content
 
 
 @router.post("/requests/{i:int}/files", status_code=201)
 async def upload_request_file(i: int, request: Request):
-    name, content = await read_upload(request)
+    name, content = await read_upload(request, request_id=i)
     digest = hashlib.sha256(content).hexdigest()
 
     def run(db, u):
@@ -1134,7 +1173,7 @@ async def upload_request_file(i: int, request: Request):
 
 @router.post("/events/{i:int}/files", status_code=201)
 async def upload_event_file(i: int, request: Request):
-    name, content = await read_upload(request)
+    name, content = await read_upload(request, event_id=i)
     digest = hashlib.sha256(content).hexdigest()
 
     def run(db, u):
@@ -1203,8 +1242,8 @@ def import_statement(b: fm.StatementIn, request: Request):
         if b.end_date < b.start_date or b.end_date > today():
             fail(422, "Check the statement dates")
         closed = L.last_closed(db)
-        if closed and b.end_date <= closed:
-            fail(409, f"Statements ending in a closed period (through {closed.isoformat()}) cannot be imported. Reconcile in the open period.")
+        if closed and b.start_date <= closed:
+            fail(409, f"Statements must start after the last closed period (through {closed.isoformat()}). Reconcile in the open period.")
         if any(not (b.start_date <= l.date <= b.end_date) for l in b.lines):
             fail(422, "Every statement line must fall within the statement dates")
         if any(l.amount == 0 for l in b.lines):
@@ -1226,10 +1265,11 @@ def import_statement(b: fm.StatementIn, request: Request):
             db, statements, account_id=b.account_id, reference=b.reference, start_date=b.start_date, end_date=b.end_date,
             opening=q(b.opening), closing=q(b.closing), status="open", imported_by=u["id"], imported_at=now(),
         )
-        db.execute(
-            bank_lines.insert(),
-            [dict(statement_id=sid, account_id=b.account_id, seq=n, value_date=l.date, description=l.description, reference=l.reference, amount=q(l.amount)) for n, l in enumerate(b.lines, 1)],
-        )
+        if b.lines:
+            db.execute(
+                bank_lines.insert(),
+                [dict(statement_id=sid, account_id=b.account_id, seq=n, value_date=l.date, description=l.description, reference=l.reference, amount=q(l.amount)) for n, l in enumerate(b.lines, 1)],
+            )
         audit(db, u, "statement.imported")
         return {"id": sid}
 
@@ -1397,6 +1437,28 @@ def finalize_statement(i: int, request: Request):
 # ---------- periods ----------
 
 
+def statement_gaps(db, start: date, end: date):
+    """Every bank account with postings or a balance needs finalized statements covering each day of
+    the period from its first posting. Cash-in-hand accounts have no statements."""
+    gaps = []
+    for a in db.execute(select(accounts.c.id, accounts.c.code, accounts.c.name).where(accounts.c.control == "bank")).mappings():
+        first = db.scalar(select(func.min(entries.c.effective_date)).join(lines, lines.c.entry_id == entries.c.id).where(lines.c.account_id == a["id"]))
+        if first is None or first > end:
+            continue
+        cursor = max(start, first)
+        for st in db.execute(
+            select(statements.c.start_date, statements.c.end_date)
+            .where(statements.c.account_id == a["id"], statements.c.status == "finalized", statements.c.end_date >= cursor, statements.c.start_date <= end)
+            .order_by(statements.c.start_date)
+        ):
+            if st.start_date > cursor:
+                break
+            cursor = max(cursor, st.end_date + timedelta(days=1))
+        if cursor <= end:
+            gaps.append(f"{a['code']} {a['name']}: {cursor.isoformat()} to {end.isoformat()}")
+    return gaps
+
+
 @router.post("/periods/{i:int}/close")
 def close_period(i: int, request: Request):
     def run(db, u):
@@ -1407,13 +1469,13 @@ def close_period(i: int, request: Request):
             fail(409, "A period can be closed only after it ends")
         end = p["end_date"]
         tb = L.trial_balance(db, p["start_date"], end)
-        open_st = db.scalar(select(func.count()).select_from(statements).where(statements.c.status == "open", statements.c.end_date <= end))
+        gaps = statement_gaps(db, p["start_date"], end)
         prepaid_due = L.unrecognized_prepaid(db, end)
         checks = {
             "trial_balance_balanced": tb["balanced"],
             "receivables_tie_out": L.control_tie_out(db, "receivable", end)["ties"],
             "payables_tie_out": L.control_tie_out(db, "payable", end)["ties"],
-            "bank_statements_finalized": not open_st,
+            "bank_statements_finalized": not gaps,
             "prepaid_recognized": not prepaid_due,
             "totals": tb["totals"],
         }
@@ -1427,8 +1489,8 @@ def close_period(i: int, request: Request):
             problems.append("the trial balance does not balance")
         if not (checks["receivables_tie_out"] and checks["payables_tie_out"]):
             problems.append("receivable or payable open items do not tie to their control accounts at the period end")
-        if open_st:
-            problems.append(f"{open_st} bank statement(s) ending in this period are not finalized")
+        if gaps:
+            problems.append("finalized bank statements do not cover the whole period (" + "; ".join(gaps) + ")")
         if prepaid_due:
             problems.append(f"{len(prepaid_due)} prepaid schedule(s) have months due for recognition")
         if problems:
@@ -1612,7 +1674,13 @@ def subscription_rows(db, *cond):
                 events.c.id.notin_(select(events.c.reverses).where(events.c.reverses.isnot(None))),
             )
         ).first()
-        r["payments"], r["paid_total"], r["last_paid"] = paid[0], s(paid[1]), paid[2].isoformat() if paid[2] else None
+        # Expensed means recognized in profit and loss: amounts still held as a prepaid asset are excluded.
+        held = ZERO
+        for sch in db.execute(select(prepaid).join(events, events.c.id == prepaid.c.event_id).where(
+                events.c.subscription_id == r["id"], events.c.id.notin_(select(events.c.reverses).where(events.c.reverses.isnot(None))))).mappings():
+            held += Decimal(L.prepaid_status(db, sch)["remaining"])
+        r["payments"], r["paid_total"], r["last_paid"] = paid[0], s(q(paid[1]) - held), paid[2].isoformat() if paid[2] else None
+        r["prepaid_held"] = s(held)
         r["open_request"] = db.scalar(
             select(expense_requests.c.id).where(expense_requests.c.subscription_id == r["id"], expense_requests.c.status.in_(("submitted", "approved")))
         )
@@ -1797,11 +1865,15 @@ def overview_route(ctx=Depends(reader)):
 def alerts(ctx=Depends(reader)):
     """Bell items: renewal notices, approvals for the seat, the founder's returned requests."""
     db, u = ctx
+    disclosed = transparency_summary(db)
     return {
         "renewals": renewal_alerts(db),
         "approvals": db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.status == "submitted")) if u["canWriteFinance"] else 0,
         "returned": db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.claimant_id == u["id"], expense_requests.c.status == "returned")),
-        "transparency": transparency_feed(db),
+        "transparency": disclosed["items"],
+        "transparency_counts": disclosed["counts"],
+        "transparency_total": disclosed["total"],
+        "transparency_recent": disclosed["recent"],
     }
 
 

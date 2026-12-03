@@ -1,6 +1,7 @@
 r"""Production readiness gate. Exits 1 while any blocker remains.
 
-Usage: .venv\Scripts\python.exe scripts/preflight.py
+Usage: set MASARA_ENV explicitly (production on the production host), then
+       .venv\Scripts\python.exe scripts/preflight.py
 
 Blockers:
 * the active roster is not exactly the four approved founders (backend/seed.py FOUNDERS), all
@@ -8,7 +9,10 @@ Blockers:
 * the finance seat is not held by shahin@masaraai.com;
 * any founder has not activated an individual password or has not enrolled two-factor;
 * the company profile has no accountant-approved tax-policy reference or cutover date;
-* no file scanner, backup key or production runtime profile is available on this host.
+* no file scanner that actually scans a harmless probe file, backup key or production runtime
+  profile is available on this host.
+
+The environment is never assumed: without MASARA_ENV the check refuses to run.
 """
 
 import os
@@ -17,10 +21,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault("MASARA_ENV", "development")
+if not os.environ.get("MASARA_ENV"):
+    print("Set MASARA_ENV explicitly (production on the production host). Nothing was checked.")
+    sys.exit(2)
 from sqlalchemy import create_engine, text  # noqa: E402
 from backend.config import ENV, LOCAL, db_url  # noqa: E402
-from backend.crm_files import scanner_command  # noqa: E402
+from backend.crm_files import scan  # noqa: E402
 from backend.seed import FOUNDERS  # noqa: E402
 
 ROSTER = {email for email, _, _ in FOUNDERS}
@@ -59,8 +65,17 @@ def blockers(db):
 
 def host_blockers():
     found = []
-    if scanner_command(LOCAL / "private" / "probe.txt") is None:
-        found.append("no malware scanner (Windows Defender or ClamAV) is available; uploads fail closed")
+    import tempfile
+    from fastapi import HTTPException
+
+    try:
+        with tempfile.TemporaryDirectory(dir=LOCAL / "private") as directory:
+            probe = Path(directory) / "probe.txt"
+            probe.write_text("MASARA OS scanner probe
+")
+            scan(probe)
+    except HTTPException as err:
+        found.append(f"the malware scanner did not scan a harmless probe file ({err.detail}); uploads fail closed")
     if not (LOCAL / "private" / "backup.key").exists():
         found.append("no backup key exists; run scripts/backup.py and store the key off-host")
     if not (LOCAL / "private" / "production-runtime.json").exists():
