@@ -15,7 +15,7 @@
 
 ## Last checkpoint
 
-**Final refinements complete (Git checkpoint recorded below).** Stop here for founder review; do not start Phase 7 or deploy.
+**Final refinements complete (Git checkpoint c611e6f).** Stop here for founder review; do not start Phase 7 or deploy.
 
 - **Founders:** four active accounts (Shahin finance seat; Fahim, Abner, Hafiz read-only finance), no admin flag, one shared initial password in `.local/private/founder-initial-password.txt` that each must change in Settings. `scripts/preflight.py` fails (expected) until they do. All other accounts are retired with history kept; synthetic accounts exist only in the test schema.
 - **Migration 0008** (`users.title`, `users.password_initial`, `change_password`) applied to both schemas after dumps in `.local/backups/*-pre0008-refinements-*.sql`.
