@@ -16,7 +16,7 @@
 
 ## Last checkpoint
 
-**Pre-production cleanup complete (Git checkpoint recorded in the cleanup report's commit).** Stop here for founder review; do not start Phase 7 or deploy.
+**Pre-production cleanup complete (Git checkpoint 766b4dc).** Stop here for founder review; do not start Phase 7 or deploy.
 
 - **Done:** documentation archived (phase reports and reviewed screenshots now in `docs/archive`, indexed by `docs/README.md`); browser captures write to the git-ignored `.local/screenshots`; dead code and a tracked build artefact removed; mobile Documents list is now a card layout; CRM attachments are dated from their audited attach event so date filters include them; secrets and Git history reviewed (no exposed credentials); about 480 MB of regenerable npm cache and temporary logs removed. Details and remaining risks: [cleanup report](docs/CLEANUP_REPORT.md).
 - **Unchanged:** migrations 0001 to 0008, accounting rules, all tests, the brand kit, database records, `.local/private` and all database backups. The four founder accounts still hold the shared initial password; `scripts/preflight.py` fails until each changes it.
