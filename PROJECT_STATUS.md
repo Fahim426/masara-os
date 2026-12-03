@@ -1,6 +1,6 @@
 # MASARA OS · Project status
 
-**Updated 3 December 2026.** Local development only. Nothing is deployed.
+**Updated 3 December 2026 (Phases 5 and 6 complete locally).** Local development only. Nothing is deployed.
 
 | Phase | State | Evidence |
 |---|---|---|
@@ -8,9 +8,20 @@
 | 1 · Private foundation | Complete | [Phase 1 report](docs/PHASE_1_COMPLETION.md) |
 | 2 · CRM, sales and redesigned shell | Complete and verified | [Phase 2 report](docs/PHASE_2_COMPLETION.md) |
 | 3 · Projects and team management | Complete, verified and approved (checkpoint ed86407) | [Phase 3 report](docs/PHASE_3_COMPLETION.md) |
-| 4 · Accounting, expenses, subscriptions and renewals | Complete and verified locally · awaiting founder review | [Phase 4 report](docs/PHASE_4_COMPLETION.md) |
+| 4 · Accounting, expenses, subscriptions and renewals | Complete, verified and approved locally (checkpoint de65771) | [Phase 4 report](docs/PHASE_4_COMPLETION.md) |
+| 5 · Quotations, invoices and payments | Complete and verified locally · awaiting founder review | [Phase 5 report](docs/PHASE_5_COMPLETION.md) |
+| 6 · Reports and system integration | Complete and verified locally · awaiting founder review | [Phase 6 report](docs/PHASE_6_COMPLETION.md) |
 
 ## Last checkpoint
+
+**Phases 5 and 6 complete (see the latest Git commit).** Stop here for founder review; do not start Phase 7.
+
+- **Migration:** additive `0007_billing` applied to both schemas after dumps in `.local/backups/*-pre0007-*.sql`; downgrade and re-upgrade verified on the test schema.
+- **Development data:** 4 users, 6 leads unchanged; no financial transactions or documents seeded. The company profile holds neutral defaults with no bank details; the finance founder enters real details in Settings.
+- **Verification:** Pytest 101, Vitest 22, Playwright 12, TypeScript, ESLint and the production build pass, run sequentially. Screenshots in `docs/screenshots/phase5` and `phase6`; synthetic sample PDFs in `docs/samples`.
+- **Operating notes added:** PDFs need Node, Playwright and Edge; `zbilling.spec.ts` runs last because it shares the test schema with the finance specs; Inter is a stand-in font until licensed Masara fonts are supplied.
+
+## Previous checkpoint
 
 **Phase 4 complete (Git checkpoint bb89955).** Stop here for founder review before Phase 5.
 
@@ -35,4 +46,4 @@
 
 ## Next
 
-Founder review of Phase 4. Phase 5 (quotations, invoices and payments) needs separate approval; it should post through the existing gateway using the reserved `finance_events.source_type` / `source_id` key. Before real use, the finance founder chooses a cutover date and posts opening balances, and the founders decide the VAT policy and confirm the fiscal year. Open items are in the Phase 4 report's limitations.
+Founder review of Phases 5 and 6. Before real use the finance founder enters company and bank details in Settings, chooses a cutover date, posts opening balances and decides the VAT policy; the founders supply licensed Masara fonts to replace the Inter stand-in. Phase 7 needs separate approval. Open items are in the Phase 4, 5 and 6 reports' limitations.

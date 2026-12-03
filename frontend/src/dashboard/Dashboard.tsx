@@ -581,6 +581,56 @@ export function Dashboard() {
                 )}
             </div>
           </Card>
+          {d?.billing && (
+            <Card
+              title="Quotations and invoices"
+              sub="Company-wide · from issued documents and the ledger"
+              badge={<Badge kind="live">Live</Badge>}
+              action={
+                <Link href="/admin/invoices" className="textlink">
+                  Invoices <ArrowRight size={14} />
+                </Link>
+              }
+            >
+              <dl className="stat-list" aria-label="Billing figures">
+                <div><dt>Invoiced this month</dt><dd>AED {amount(d.billing.invoiced_month)}</dd></div>
+                <div><dt>Cash received this month</dt><dd>AED {amount(d.billing.received_month)}</dd></div>
+                <div><dt>Outstanding ({d.billing.open_invoices})</dt><dd>AED {amount(d.billing.outstanding)}</dd></div>
+                <div><dt>Overdue ({d.billing.overdue_count})</dt><dd className={d.billing.overdue_count ? "late-text" : ""}>AED {amount(d.billing.overdue)}</dd></div>
+                <div><dt>Open quotations ({d.billing.quotes_open})</dt><dd>AED {amount(d.billing.quotes_open_value)}</dd></div>
+              </dl>
+              {d.billing.top_overdue.length > 0 && (
+                <ul className="agenda" aria-label="Most overdue invoices">
+                  {d.billing.top_overdue.map((r) => (
+                    <li key={r.id}>
+                      <span className="date-chip late">{r.days} d</span>
+                      <span>
+                        <Link href={"/admin/invoices?doc=" + r.id}><b>{r.number}</b></Link>
+                        <small>{r.client} · AED {amount(r.balance)}</small>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {d.billing.accepted_unbilled_count > 0 && (
+                <p className="card-note">
+                  {d.billing.accepted_unbilled_count} accepted quotation(s) not fully invoiced.{" "}
+                  <Link href="/admin/quotations?status=accepted" className="textlink">Review</Link>
+                </p>
+              )}
+              {d.billing.my_drafts.length > 0 && (
+                <p className="card-note">
+                  Your drafts:{" "}
+                  {d.billing.my_drafts.map((m, i) => (
+                    <span key={String(m.id)}>
+                      {i ? ", " : ""}
+                      <Link href={`/admin/${m.kind === "quotation" ? "quotations" : "invoices"}?doc=${m.id}`}>{String(m.title || m.kind + " #" + m.id)}</Link>
+                    </span>
+                  ))}
+                </p>
+              )}
+            </Card>
+          )}
           <Card
             title="Pending approvals"
             sub="Expense requests awaiting the finance founder"

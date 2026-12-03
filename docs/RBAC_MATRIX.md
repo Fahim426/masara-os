@@ -49,3 +49,16 @@ A founder who also administers the system still needs the seat to issue an invoi
 ## Required negative checks
 
 Exercise each matrix row using an employee, employee admin, ordinary founder, founder admin and finance holder. Repeat with an expired session, changed membership, wrong object parent, guessed ID and stale browser tab. A seat transfer racing a posting must have a single observable order. A former holder cannot post after transfer commits. Validate response bodies, totals, search snippets, export files and notifications as well as HTTP status.
+
+
+## Phase 5 and 6 addendum
+
+| Action | Finance founder | Other founders | Teammates |
+|---|---|---|---|
+| Draft or edit own quotation | Yes | Yes | No |
+| Issue, accept, decline, revise quotation | Yes | No | No |
+| Create or issue invoice, void | Yes | No | No |
+| Record or reverse payment, credit note, refund | Yes | No | No |
+| Edit company profile | Yes | No | No |
+| Read documents, reports, timelines, search | Yes | Yes | No |
+Enforced on the server; the UI hides what the server would refuse.

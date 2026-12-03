@@ -146,3 +146,8 @@ Paths below use `/api/erp/v1/finance`. Every route needs a founder session. Writ
 | `/overview`, `/alerts`, `/search?q`, `/files/{id}` | Finance overview, bell items, search, private file download |
 
 Errors: 422 for invalid input or an unbalanced journal, 409 for a closed period, duplicate reference, stale version or blocked reversal. Phase 5 documents will post through the same gateway using the reserved `finance_events.source_type` / `source_id` key.
+
+
+## Phase 5 and 6 addendum
+
+`/api/erp/v1/billing`: `profile`, `documents` (list, detail, `preview.html`, `pdf`), `preview/{kind}`, `quotations` (create, edit, issue, accept, reject, revise), `invoices` (create, edit, issue, void), `payments` (create, list, reverse), `credit-notes` (create, apply, refund), `plan/{id}`, `customers/{id}/advance`. Commands carry `Idempotency-Key`; draft edits use version checks. `/api/erp/v1/reports`: `catalog`, `run/{key}`, `export/{key}?format=csv|xlsx|pdf`, `timeline`, `home`, `notifications`, `search`. All amounts are decimal strings.

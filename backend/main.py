@@ -25,6 +25,8 @@ from .security import (
 from .crm import router as crm_router, overview as crm_overview
 from .projects import router as projects_router, overview as projects_overview
 from .finance import router as finance_router, overview as finance_overview
+from .billing import router as billing_router
+from .reports import router as reports_router, home_billing
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
@@ -209,6 +211,7 @@ def dashboard(request: Request, days: int = 30, db=Depends(database)):
         pipeline=crm["pipeline"],
         activity=crm["activity"],
         delivery=delivery,
+        billing=home_billing(db, user),
     )
     db.commit()
     return jsonable_encoder(data)
@@ -218,6 +221,8 @@ app.include_router(api)
 app.include_router(crm_router)
 app.include_router(projects_router)
 app.include_router(finance_router)
+app.include_router(billing_router)
+app.include_router(reports_router)
 dist = ROOT / "frontend" / "dist"
 for folder in ("assets", "brand"):
     app.mount("/admin/" + folder, StaticFiles(directory=dist / folder, check_dir=False))

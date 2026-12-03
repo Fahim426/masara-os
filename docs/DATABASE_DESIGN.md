@@ -258,3 +258,8 @@ Revision 0006 is additive and was applied after logical dumps of both schemas. F
 - Triggers reject UPDATE and DELETE on `finance_events`, `journal_entries`, `journal_lines`, `settlements` and `bank_lines`, reopening or deleting a closed period, and changes to a finalized statement.
 - `renewal_reminders` is unique on (subscription, renewal date, offset), so each 30/15/7/1-day notice is recorded once.
 - The runtime user has SELECT only on the journal tables and EXECUTE on the two procedures. `demo_metrics` is retained but no longer read.
+
+
+## Phase 5 addendum: migration 0007
+
+Adds `company_profile`, `documents`, `document_lines`, `payments`, `payment_allocations` and `document_events`. Issued documents and their lines are frozen by triggers; payments, allocations and events are append-only; the runtime user cannot delete documents. Each issued document stores its snapshot JSON, SHA-256 and the posting event id (unique).

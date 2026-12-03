@@ -1,6 +1,6 @@
 # MASARA OS project rules
 
-MASARA OS is Masara AI's private, single-company ERP. Phases 1, 2 and 3 are approved, and Phase 4 is implemented locally and awaiting founder review. See the [local runbook](README.md), [project status](PROJECT_STATUS.md) and the phase reports ([Phase 1](docs/PHASE_1_COMPLETION.md), [Phase 2](docs/PHASE_2_COMPLETION.md), [Phase 3](docs/PHASE_3_COMPLETION.md), [Phase 4](docs/PHASE_4_COMPLETION.md)) for the running system. The [product requirements](docs/PRODUCT_REQUIREMENTS.md) and [phase gates](docs/IMPLEMENTATION_ROADMAP.md) describe the wider design. Later phases and production require separate authorization.
+MASARA OS is Masara AI's private, single-company ERP. Phases 1 to 3 are approved. Phase 4 is approved locally. Phases 5 and 6 (quotations, invoices, payments, reports and integration) are implemented locally and awaiting founder review. See the [local runbook](README.md), [project status](PROJECT_STATUS.md) and the phase reports ([Phase 1](docs/PHASE_1_COMPLETION.md), [Phase 2](docs/PHASE_2_COMPLETION.md), [Phase 3](docs/PHASE_3_COMPLETION.md), [Phase 4](docs/PHASE_4_COMPLETION.md), [Phase 5](docs/PHASE_5_COMPLETION.md), [Phase 6](docs/PHASE_6_COMPLETION.md)) for the running system. The [product requirements](docs/PRODUCT_REQUIREMENTS.md) and [phase gates](docs/IMPLEMENTATION_ROADMAP.md) describe the wider design. Later phases and production require separate authorization.
 
 ## Boundaries
 

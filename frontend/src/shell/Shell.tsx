@@ -66,8 +66,10 @@ import { Link, navigate, useLocation } from "./router";
 import { Menu } from "./Menu";
 import { Sessions } from "../Sessions";
 import { call, projectLink, type Delivery } from "../projects/api";
+import { rep } from "../billing/api";
 import { aed, eventLink, fin, requestLink, type Renewal } from "../finance/api";
 
+export type BillingNotice = { kind: string; severity: string; title: string; detail: string; href: string };
 export type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number };
 
 export const icons: Record<string, LucideIcon> = {
@@ -107,7 +109,7 @@ export function useShell() {
 // Inside CRM the create dialog opens over the current view or record, so cancelling returns there.
 function createHref(href: string) {
   const target = new URL(href, location.origin);
-  if (location.pathname !== target.pathname) return href;
+  if (location.pathname !== target.pathname || !target.searchParams.has("create")) return href;
   const params = new URLSearchParams(location.search);
   params.set("create", target.searchParams.get("create") ?? "");
   return target.pathname + "?" + params;
@@ -138,10 +140,12 @@ export const createActions: {
     icon: CalendarClock,
     href: "/admin/crm?create=followup",
   },
-  { label: "New quotation", icon: FileText, planned: "Quotations increment" },
+  { label: "New quotation", icon: FileText, href: "/admin/quotations?new=1" },
   { label: "New project", icon: FolderKanban, href: "/admin/projects?create=project" },
   { label: "New task", icon: ListPlus, href: "/admin/projects?create=task" },
   { label: "Submit expense", icon: Receipt, href: "/admin/accounts?create=request" },
+  { label: "New invoice", icon: Receipt, href: "/admin/invoices?new=1", seat: true },
+  { label: "Record customer payment", icon: Landmark, href: "/admin/invoices?pay=1&view=payments", seat: true },
   { label: "Record transaction", icon: Landmark, href: "/admin/accounts?create=expense", seat: true },
 ];
 
@@ -354,15 +358,21 @@ function Palette({ close, user }: { close: () => void; user: User }) {
       Promise.all([
         request<{ items: Row[] }>("search?q=" + term, user),
         call<{ items: Row[] }>("/search?q=" + term, user).catch(() => ({ items: [] as Row[] })),
+        user.founder
+          ? rep<{ items: Row[] }>("/search?q=" + term, user).catch(() => ({ items: [] as Row[] }))
+          : Promise.resolve({ items: [] as Row[] }),
         user.canReadFinance
           ? fin<{ events: Row[]; subscriptions: Row[]; requests: Row[] }>("/search?q=" + term, user).catch(() => undefined)
           : Promise.resolve(undefined),
       ])
-        .then(([crmHits, work, money]) => {
+        .then(([crmHits, work, docs, money]) => {
           if (!live) return;
           setRecords([
             ...crmHits.items,
             ...work.items,
+            ...docs.items
+              .filter((r) => ["quotation", "invoice", "receipt", "credit_note"].includes(text(r, "kind")))
+              .map((r) => ({ ...r, name: text(r, "label"), hint: text(r, "sub"), kind: "document" })),
             ...(money?.events || []).map((r) => ({ ...r, kind: "finance-event", name: text(r, "number") + " · " + text(r, "description"), hint: "AED " + aed(text(r, "amount")) })),
             ...(money?.requests || []).map((r) => ({ ...r, kind: "finance-request", name: text(r, "title"), hint: "AED " + aed(text(r, "amount")) })),
             ...(money?.subscriptions || []).map((r) => ({ ...r, kind: "subscription", name: text(r, "name"), hint: "Renews " + dubaiDate(text(r, "renewal_date")) })),
@@ -399,7 +409,9 @@ function Palette({ close, user }: { close: () => void; user: User }) {
         key: kind + r.id,
         label: text(r, "name"),
         href:
-          kind === "project"
+          kind === "document"
+            ? text(r, "href")
+            : kind === "project"
             ? projectLink(r.id)
             : kind === "finance-event"
               ? eventLink(r.id)
@@ -411,7 +423,9 @@ function Palette({ close, user }: { close: () => void; user: User }) {
               ? projectLink(Number(r.project_id), "tasks") + "&task=" + r.id
               : recordLink(kind, r.id),
         hint:
-          kind === "lead"
+          kind === "document"
+            ? text(r, "hint")
+            : kind === "lead"
             ? "Lead"
             : kind === "client"
               ? "Client"
@@ -491,7 +505,7 @@ function Palette({ close, user }: { close: () => void; user: User }) {
   );
 }
 
-function Notifications({ crm, delivery, finance }: { crm?: Summary; delivery?: Delivery; finance?: FinanceAlerts }) {
+function Notifications({ crm, delivery, finance, billing = [] }: { crm?: Summary; delivery?: Delivery; finance?: FinanceAlerts; billing?: BillingNotice[] }) {
   const items = crm?.reminders || [];
   const work = delivery?.reminders || [];
   const today = dubaiToday();
@@ -503,6 +517,24 @@ function Notifications({ crm, delivery, finance }: { crm?: Summary; delivery?: D
         requests needing action. Reminders are internal and never sent outside
         MASARA OS.
       </p>
+      {billing.length > 0 && (
+        <>
+          <h3 className="sub-head">Quotations and invoices</h3>
+          <ul aria-label="Billing reminders">
+            {billing.map((b) => (
+              <li key={b.kind}>
+                <Link href={b.href}>
+                  <span className={"dot " + (b.severity === "warn" ? "late" : "")} aria-hidden />
+                  <span>
+                    <b>{b.title}</b>
+                    <small>{b.detail}</small>
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {finance && (finance.renewals.length > 0 || finance.approvals > 0 || finance.returned > 0) && (
         <>
           <h3 className="sub-head">Finance</h3>
@@ -661,6 +693,7 @@ export function Shell({
   const [crm, setCrm] = useState<Summary>();
   const [delivery, setDelivery] = useState<Delivery>();
   const [finance, setFinance] = useState<FinanceAlerts>();
+  const [billing, setBilling] = useState<BillingNotice[]>([]);
   const [tick, setTick] = useState(0);
   const refreshCrm = useCallback(() => setTick((n) => n + 1), []);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -680,6 +713,10 @@ export function Shell({
     if (user.canReadFinance)
       fin<FinanceAlerts>("/alerts", user)
         .then((f) => live && setFinance(f))
+        .catch(() => undefined);
+    if (user.founder)
+      rep<{ items: BillingNotice[] }>("/notifications", user)
+        .then((b) => live && setBilling(b.items))
         .catch(() => undefined);
     return () => {
       live = false;
@@ -704,7 +741,8 @@ export function Shell({
     (crm?.my_overdue || 0) +
     (crm?.my_upcoming || 0) +
     (delivery?.reminders.length || 0) +
-    (finance ? finance.renewals.length + finance.approvals + finance.returned : 0);
+    (finance ? finance.renewals.length + finance.approvals + finance.returned : 0) +
+    billing.length;
   const toggle = () => {
     localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");
     setExpanded(!expanded);
@@ -869,7 +907,7 @@ export function Shell({
               {modal === "search" && (
                 <Palette user={user} close={() => setModal("")} />
               )}
-              {modal === "alerts" && <Notifications crm={crm} delivery={delivery} finance={finance} />}
+              {modal === "alerts" && <Notifications crm={crm} delivery={delivery} finance={finance} billing={billing} />}
               {modal === "sessions" && <Sessions csrf={user.csrf} />}
             </Dialog.Content>
           </Dialog.Portal>

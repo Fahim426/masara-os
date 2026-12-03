@@ -68,11 +68,12 @@ test("sidebar, search, planned module, notifications, theme and logout", async (
   await expect(page.getByRole("heading", { name: "Subscriptions & Renewals" })).toBeVisible();
   await expect(page.getByText(/Costs here are estimates, not transactions/)).toBeVisible();
   // Modules from later phases stay clearly planned.
-  await nav.getByRole("link", { name: "Invoices" }).click();
+  await nav.getByRole("link", { name: "Documents" }).click();
   await expect(page.getByText(/Planned module/)).toBeVisible();
-  // Create menu marks unbuilt actions as planned and disabled.
+  // Create menu: quotations are live for every founder; invoicing actions are finance-founder only.
   await page.getByRole("button", { name: "Create" }).click();
-  await expect(page.getByRole("menuitem", { name: /New quotation/ })).toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", { name: /New quotation/ })).not.toHaveAttribute("aria-disabled", "true");
+  await expect(page.getByRole("menuitem", { name: /New invoice/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: /^Notifications/ }).click();
   await expect(page.getByRole("dialog").getByText(/never sent outside MASARA OS/)).toBeVisible();

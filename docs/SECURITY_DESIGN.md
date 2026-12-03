@@ -44,3 +44,8 @@ Business commits append actor, target, action, effective date, UTC time, request
 Monitor repeated auth failures, role/seat changes, high-risk postings, denied writes, scanner/render failures, missed backups, jobs stalled beyond lease and storage capacity. Deliver alerts to named operators through an approved internal channel. Restrict logs to authorized staff. Audit exports and access to finance evidence. Approve privacy, retention and deletion windows before launch, preserving accounting records subject to the applicable retention decision.
 
 If compromise is suspected, contain ERP ingress, revoke affected sessions, rotate exposed credentials, preserve audit/backup evidence, reconcile suspect postings via source references and restore only to an isolated environment first. Record incident owner and timeline. Require finance and operator sign-off before reopening posting. [Recovery procedure](DEPLOYMENT_PLAN.md)
+
+
+## Phase 5 and 6 addendum
+
+PDF and preview HTML are built from server-escaped snapshots; previews render in sandboxed iframes without scripts. PDF files are cached under `.local/documents` (private). Report exports neutralise spreadsheet formulas and are audited. Fonts are embedded locally; no network requests are made while rendering.

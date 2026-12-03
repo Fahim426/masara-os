@@ -235,7 +235,7 @@ test("teammate sees shared delivery data; budgets stay out of finance", async ({
   await expect(page.getByRole("heading", { name: "Team activity" })).toBeVisible();
   await capture(page, "team-activity-390", true);
   await page.goto("/admin/reports");
-  await expect(page.getByRole("heading", { name: /Delivery exports/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Operational exports/ })).toBeVisible();
   await expect(page.getByText(/never revenue or expenses/)).toBeVisible();
   const csv = await page.request.get("/api/erp/v1/projects/projects.csv");
   expect(csv.status()).toBe(200);

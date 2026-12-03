@@ -5,7 +5,7 @@ import { Recovery } from "./Recovery";
 import { api, currentNav, type User } from "./data";
 import { Shell } from "./shell/Shell";
 import { useLocation } from "./shell/router";
-import { Planned, Reports, SettingsPage } from "./pages/Modules";
+import { Planned, SettingsPage } from "./pages/Modules";
 import { Skeleton } from "./components/ui/states";
 import "./style.css";
 import "./app.css";
@@ -26,6 +26,8 @@ const FinanceWorkspace = lazy(() =>
 const Subscriptions = lazy(() =>
   import("./subscriptions/Subscriptions").then((m) => ({ default: m.Subscriptions })),
 );
+const Billing = lazy(() => import("./billing/Billing").then((m) => ({ default: m.Billing })));
+const Reports = lazy(() => import("./reports/Reports").then((m) => ({ default: m.Reports })));
 const MyWorkspace = lazy(() =>
   import("./workspace/MyWorkspace").then((m) => ({ default: m.MyWorkspace })),
 );
@@ -49,6 +51,10 @@ function Page() {
       <Subscriptions />
     ) : n.key === "workspace" ? (
       <MyWorkspace />
+    ) : n.key === "quotations" ? (
+      <Billing kind="quotation" />
+    ) : n.key === "invoices" ? (
+      <Billing kind="invoice" />
     ) : n.key === "reports" ? (
       <Reports />
     ) : n.key === "settings" ? (

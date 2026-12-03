@@ -213,7 +213,7 @@ def setup(config=None):
                 # Phase 4 finance. Journals are written only by post_entry; posted
                 # events, settlements, bank lines and files are append-only.
                 "finance_lock": "SELECT,UPDATE",
-                "number_series": "SELECT,UPDATE",
+                "number_series": "SELECT,INSERT,UPDATE",
                 "accounts": "SELECT,INSERT,UPDATE",
                 "periods": "SELECT,INSERT",
                 "counterparties": "SELECT,INSERT,UPDATE",
@@ -233,6 +233,13 @@ def setup(config=None):
                 "recon_matches": "SELECT,INSERT,UPDATE",
                 "recon_members": "SELECT,INSERT,UPDATE",
                 "finance_files": "SELECT,INSERT",
+                # Phase 5 billing. Issued documents are frozen by triggers; history is append-only.
+                "company_profile": "SELECT,UPDATE",
+                "documents": "SELECT,INSERT,UPDATE,DELETE",
+                "document_lines": "SELECT,INSERT,UPDATE,DELETE",
+                "payments": "SELECT,INSERT",
+                "payment_allocations": "SELECT,INSERT",
+                "document_events": "SELECT,INSERT",
             }.items():
                 c.execute(
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",

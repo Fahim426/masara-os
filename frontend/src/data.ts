@@ -38,8 +38,7 @@ export const nav: NavItem[] = [
     key: "quotations",
     label: "Quotations",
     route: "quotations",
-    status: "planned",
-    phase: "Separately approved increment",
+    status: "live",
   },
   {
     key: "projects",
@@ -63,8 +62,12 @@ export const nav: NavItem[] = [
     key: "invoices",
     label: "Invoices",
     route: "invoices",
-    status: "planned",
-    phase: "Phase 5",
+    status: "live",
+    children: [
+      { label: "All invoices", href: "/admin/invoices" },
+      { label: "Payments & receipts", href: "/admin/invoices?view=payments" },
+      { label: "Credit notes", href: "/admin/invoices?view=credit_notes" },
+    ],
   },
   {
     key: "accounts",
@@ -92,15 +95,15 @@ export const nav: NavItem[] = [
     label: "Documents",
     route: "documents",
     status: "planned",
-    phase: "Phase 6",
+    phase: "Not part of the current release",
   },
   {
     key: "reports",
     label: "Reports & Analytics",
     route: "reports",
-    status: "partial",
+    status: "live",
   },
-  { key: "settings", label: "Settings", route: "settings", status: "partial" },
+  { key: "settings", label: "Settings", route: "settings", status: "live" },
 ];
 export const pages = nav.map((n) => n.label);
 export function destinations(query: string) {
@@ -150,6 +153,13 @@ export interface Overview {
   /** Live Phase 4 finance overview from posted journals (null for non-founders). */
   finance: FinanceOverview | null;
   trend: { month: string; revenue: string; expenses: string }[];
+  /** Live Phase 5 billing figures (null for non-founders). */
+  billing?: {
+    invoiced_month: string; received_month: string; outstanding: string; overdue: string; overdue_count: number; open_invoices: number;
+    quotes_open: number; quotes_open_value: string; quotes_expiring: number; accepted_unbilled_count: number;
+    my_drafts: { id: number; kind: string; title: string }[];
+    top_overdue: { id: number; number: string; client: string; balance: string; days: number }[];
+  } | null;
 }
 export function role(u: User) {
   return u.canWriteFinance

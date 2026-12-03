@@ -514,6 +514,12 @@ def recognize_advance(b: fm.AdvanceRecognitionIn, request: Request):
 @router.post("/events/{i:int}/reverse", status_code=201)
 def reverse_event(i: int, b: fm.ReverseIn, request: Request):
     def run(db, u):
+        from migrations.runtime_v7 import documents as billing_docs, payments as billing_payments
+
+        if db.scalar(select(billing_docs.c.id).where(billing_docs.c.event_id == i)) or db.scalar(
+            select(billing_payments.c.id).where(billing_payments.c.event_id == i)
+        ):
+            fail(409, "This posting belongs to a billing document. Void or reverse it from Invoices.")
         ev = L.reverse(db, u, i, b.date, b.reason)
         audit(db, u, "event.reversed")
         return ev
