@@ -2,7 +2,7 @@ import type { User } from "../data";
 import { CrmError, type Row } from "../crm/model";
 
 /** Calls /api/erp/v1/{area}…; POST commands carry an idempotency key. */
-export async function call<T>(area: "billing" | "reports", path: string, user: User, method = "GET", body?: unknown, key?: string): Promise<T> {
+export async function call<T>(area: "billing" | "reports" | "documents-hub", path: string, user: User, method = "GET", body?: unknown, key?: string): Promise<T> {
   const response = await fetch(`/api/erp/v1/${area}${path}`, {
     method,
     headers: {
@@ -93,3 +93,4 @@ export const statusLabel: Record<string, string> = {
 export const docWord: Record<DocKind, string> = { quotation: "Quotation", invoice: "Invoice", receipt: "Receipt", credit_note: "Credit note" };
 export const pdfHref = (id: number, inline = false) => `/api/erp/v1/billing/documents/${id}/pdf${inline ? "?inline=true" : ""}`;
 export const previewHref = (id: number) => `/api/erp/v1/billing/documents/${id}/preview.html`;
+export const hub = <T,>(path: string, user: User) => call<T>("documents-hub", path, user);

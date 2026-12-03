@@ -3,7 +3,8 @@ import { Download, Search } from "lucide-react";
 import { useShell } from "../shell/Shell";
 import { navigate, useLocation } from "../shell/router";
 import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/states";
-import { dubaiDate, dubaiToday, type Row } from "../crm/model";
+import { dubaiDate, dubaiToday } from "../crm/model";
+import { AsyncSelect } from "../components/AsyncSelect";
 import { Field } from "../finance/Forms";
 import { aed } from "../finance/api";
 import type { User } from "../data";
@@ -215,15 +216,8 @@ function RunReport({ entry, user }: { entry: Entry; user: User }) {
 }
 
 function TimelinePicker({ user }: { user: User }) {
-  const [clients, setClients] = useState<Row[]>([]);
-  const [projects, setProjects] = useState<Row[]>([]);
   const [kind, setKind] = useState<"client_id" | "project_id">("client_id");
   const [id, setId] = useState("");
-  useEffect(() => {
-    fetch("/api/erp/v1/crm/clients?size=100").then((r) => (r.ok ? r.json() : { items: [] })).then((r) => setClients(r.items)).catch(() => undefined);
-    fetch("/api/erp/v1/projects?size=100").then((r) => (r.ok ? r.json() : { items: [] })).then((r) => setProjects(r.items)).catch(() => undefined);
-  }, []);
-  const options = kind === "client_id" ? clients : projects;
   return (
     <Card title="Unified timeline" sub="CRM, meetings, project updates, documents and finance in one dated sequence" badge={<Badge kind="live">Live</Badge>}>
       <div className="report-filters">
@@ -234,10 +228,7 @@ function TimelinePicker({ user }: { user: User }) {
           </select>
         </Field>
         <Field label={kind === "client_id" ? "Client" : "Project"}>
-          <select value={id} onChange={(e) => setId(e.target.value)}>
-            <option value="">Choose…</option>
-            {options.map((o) => <option key={o.id} value={o.id}>{String(o.name)}</option>)}
-          </select>
+          <AsyncSelect source={kind === "client_id" ? "clients" : "projects"} name={kind === "client_id" ? "Client" : "Project"} value={id} onChange={setId} placeholder="Search…" none="Choose…" />
         </Field>
       </div>
       {id ? <Timeline user={user} by={kind} id={Number(id)} /> : <Empty title="Choose a client or project" />}

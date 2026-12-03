@@ -1,0 +1,9 @@
+{
+  "name": "masara-pdf-renderer",
+  "private": true,
+  "description": "Minimal dependency set for server-side PDF printing (Linux or Windows). Run `npm ci` here, then `npx playwright-core install chromium` on Linux.",
+  "type": "module",
+  "dependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

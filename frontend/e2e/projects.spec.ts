@@ -172,7 +172,9 @@ test("delivery workflow: client → project → team → milestones → tasks �
   await expect(page.getByText("Update saved.")).toBeVisible();
   expect(Date.now() - started).toBeLessThan(30000);
   // Optional time logging.
-  await choice("Project *").selectOption({ label: project });
+  await choice("Project").click();
+  await choice("Project").fill(project);
+  await page.getByRole("option", { name: project }).first().click();
   await field("Hours").fill("2");
   await field("Minutes").fill("30");
   await button("Log time").click();

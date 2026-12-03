@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import type { User } from "../data";
-import { dubaiToday, request, type Row } from "../crm/model";
-import { call } from "../projects/api";
+import { dubaiToday } from "../crm/model";
+import { AsyncSelect } from "../components/AsyncSelect";
 import { Modal } from "../projects/Forms";
 import {
   aed,
@@ -51,27 +51,10 @@ const txPath: Record<TxKind, string> = {
   advance: "/transactions/advance-recognition",
 };
 
-export function useProjects(user: User) {
-  const [projects, setProjects] = useState<Row[]>([]);
-  useEffect(() => {
-    call<{ items: Row[] }>("?size=100", user)
-      .then((r) => setProjects(r.items))
-      .catch(() => setProjects([]));
-  }, [user]);
-  return projects;
-}
-
-export function ProjectSelect({ value, onChange, projects }: { value: string; onChange: (v: string) => void; projects: Row[] }) {
+export function ProjectSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
     <Field label="Project" hint="Tag project income and costs for profitability.">
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">No project (company)</option>
-        {projects.map((p) => (
-          <option key={p.id} value={p.id}>
-            {String(p.name)} · {String(p.client_name)}
-          </option>
-        ))}
-      </select>
+      <AsyncSelect source="projects" name="Project" value={value} onChange={(id) => onChange(id)} placeholder="Search projects…" none="No project (company)" />
     </Field>
   );
 }
@@ -146,7 +129,6 @@ export function TransactionForm({
     ...preset,
   }));
   const [lines, setLines] = useState<Line[]>([blankLine("debit"), blankLine("credit")]);
-  const [clients, setClients] = useState<Row[]>([]);
   const [parties, setParties] = useState<Counterparty[]>([]);
   const [items, setItems] = useState<OpenItem[]>([]);
   const [alloc, setAlloc] = useState<Record<number, string>>({});
@@ -154,16 +136,11 @@ export function TransactionForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const key = useRef(crypto.randomUUID());
-  const projects = useProjects(user);
   const set = (k: string, value: string) => setV((x) => ({ ...x, [k]: value }));
   const cat = categories.find((c) => String(c.id) === v.category_id);
   useDefaultBank(accounts, v.cash_account_id, (x) => set("cash_account_id", x));
 
   useEffect(() => {
-    if (kind === "income")
-      request<{ items: Row[] }>("clients?size=100", user)
-        .then((r) => setClients(r.items))
-        .catch(() => setClients([]));
     if (kind === "receipt" || kind === "opening" || kind === "income")
       fin<Counterparty[]>("/counterparties?kind=customer", user).then((r) => setParties((p) => [...p.filter((x) => x.kind !== "customer"), ...r])).catch(() => undefined);
     if (kind === "payment" || kind === "opening")
@@ -303,14 +280,7 @@ export function TransactionForm({
               </select>
             </Field>
             <Field label="Customer (CRM client)" required={v.treatment !== "received"}>
-              <select value={v.client_id} onChange={(e) => set("client_id", e.target.value)}>
-                <option value="">{v.treatment === "received" ? "No customer" : "Choose client"}</option>
-                {clients.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {String(c.name)}
-                  </option>
-                ))}
-              </select>
+              <AsyncSelect source="clients" name="Customer" value={v.client_id} onChange={(id) => set("client_id", id)} placeholder="Search clients…" none={v.treatment === "received" ? "No customer" : "Choose client"} />
             </Field>
             {v.treatment === "receivable" ? (
               <Field label="Due date">
@@ -319,7 +289,7 @@ export function TransactionForm({
             ) : (
               <CashSelect label="Received into" value={v.cash_account_id} onChange={(x) => set("cash_account_id", x)} accounts={accounts} />
             )}
-            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} projects={projects} />
+            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} />
             {income.length > 1 && (
               <Field label="Income account">
                 <select value={v.account_id || ""} onChange={(e) => set("account_id", e.target.value)}>
@@ -366,7 +336,7 @@ export function TransactionForm({
                 <input type="date" value={v.due_date} onChange={(e) => set("due_date", e.target.value)} />
               </Field>
             )}
-            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} projects={projects} />
+            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} />
             <Field label="Prepaid" hint="Spread a payment that covers future months, e.g. an annual licence.">
               <select value={v.prepaid} onChange={(e) => set("prepaid", e.target.value)}>
                 <option value="">Expense now</option>
@@ -426,7 +396,7 @@ export function TransactionForm({
                 ))}
               </select>
             </Field>
-            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} projects={projects} />
+            <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} />
           </>
         )}
         <Field label={kind === "journal" || kind === "opening" ? "Reason" : "Description"} required={kind !== "receipt" && kind !== "payment" && kind !== "transfer" && kind !== "advance"} wide>
@@ -523,14 +493,7 @@ export function TransactionForm({
                           ))}
                       </select>
                     ) : (
-                      <select aria-label={"Line " + (i + 1) + " project"} value={l.project_id} onChange={(e) => upd("project_id", e.target.value)}>
-                        <option value="">No project</option>
-                        {projects.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {String(p.name)}
-                          </option>
-                        ))}
-                      </select>
+                      <AsyncSelect source="projects" name={"Line " + (i + 1) + " project"} value={l.project_id} onChange={(id) => upd("project_id", id)} placeholder="Project" none="No project" />
                     )}
                     <button type="button" className="icon-btn ghost" aria-label={"Remove line " + (i + 1)} disabled={lines.length <= 2} onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}>
                       <Trash2 size={16} />
@@ -650,7 +613,6 @@ export function RequestForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const key = useRef(crypto.randomUUID());
-  const projects = useProjects(user);
   const set = (k: string, value: string) => setV((x) => ({ ...x, [k]: value }));
   const cat = categories.find((c) => String(c.id) === v.category_id);
 
@@ -729,7 +691,7 @@ export function RequestForm({
         <Field label="Supplier">
           <input value={v.supplier} onChange={(e) => set("supplier", e.target.value)} />
         </Field>
-        <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} projects={projects} />
+        <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} />
         <Field label="Details" wide hint={cat?.misc ? "Miscellaneous categories need at least 10 characters here." : undefined}>
           <textarea rows={3} value={v.description} onChange={(e) => set("description", e.target.value)} />
         </Field>

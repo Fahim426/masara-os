@@ -245,7 +245,7 @@ def setup(config=None):
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",
                     ("runtime_" + env,),
                 )
-            for routine in ("redeem_reset", "post_entry", "close_period"):
+            for routine in ("redeem_reset", "change_password", "post_entry", "close_period"):
                 c.execute(
                     f"GRANT EXECUTE ON PROCEDURE {schema}.{routine} TO %s@'localhost'",
                     ("runtime_" + env,),

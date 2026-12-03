@@ -6,7 +6,7 @@ import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/state
 import { dubaiDate, dubaiToday, type Row } from "../crm/model";
 import { Modal } from "../projects/Forms";
 import { aed, cleanAmount, fin, requestLink, validAmount, type Category } from "../finance/api";
-import { Field, ProjectSelect, useProjects } from "../finance/Forms";
+import { Field, ProjectSelect } from "../finance/Forms";
 import "../finance/finance.css";
 
 export type Subscription = Row & {
@@ -301,7 +301,6 @@ function SubscriptionForm({
   onSaved: (text: string) => void;
 }) {
   const { user } = useShell();
-  const projects = useProjects(user);
   const [v, setV] = useState<Record<string, string>>({
     name: existing?.name || "",
     vendor: existing?.vendor || "",
@@ -408,7 +407,7 @@ function SubscriptionForm({
           </select>
         </Field>
         <Field label="Project">
-          <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} projects={projects} />
+          <ProjectSelect value={v.project_id} onChange={(x) => set("project_id", x)} />
         </Field>
         {existing && (
           <Field label="Status">

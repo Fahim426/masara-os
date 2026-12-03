@@ -151,3 +151,7 @@ Errors: 422 for invalid input or an unbalanced journal, 409 for a closed period,
 ## Phase 5 and 6 addendum
 
 `/api/erp/v1/billing`: `profile`, `documents` (list, detail, `preview.html`, `pdf`), `preview/{kind}`, `quotations` (create, edit, issue, accept, reject, revise), `invoices` (create, edit, issue, void), `payments` (create, list, reverse), `credit-notes` (create, apply, refund), `plan/{id}`, `customers/{id}/advance`. Commands carry `Idempotency-Key`; draft edits use version checks. `/api/erp/v1/reports`: `catalog`, `run/{key}`, `export/{key}?format=csv|xlsx|pdf`, `timeline`, `home`, `notifications`, `search`. All amounts are decimal strings.
+
+## Final refinements addendum
+
+`POST /api/erp/v1/me/password` `{current, password}` changes the signed-in user's password (CSRF, rate limited). `GET /api/erp/v1/documents-hub?source=billing|crm|project|finance&q&start&end&page&size` returns `{items, total, page, size, counts}`; each item has `source`, `name`, `kind`, `parent {label, href}`, `download`, `open`, `date`, `size`, `by`. It lists metadata only; downloads go through the owning module's endpoint and permissions. Client, lead, project and accepted-quotation pickers use the owners' list endpoints with `q`, `page` and `size=20`. Company profile validation now checks email, website, IBAN (including check digits), SWIFT and distinct document prefixes.

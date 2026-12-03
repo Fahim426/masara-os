@@ -49,3 +49,7 @@ If compromise is suspected, contain ERP ingress, revoke affected sessions, rotat
 ## Phase 5 and 6 addendum
 
 PDF and preview HTML are built from server-escaped snapshots; previews render in sandboxed iframes without scripts. PDF files are cached under `.local/documents` (private). Report exports neutralise spreadsheet formulas and are audited. Fonts are embedded locally; no network requests are made while rendering.
+
+## Final refinements addendum
+
+Password changes run through the `change_password` DEFINER procedure (the runtime user still cannot write `users`): compare-and-set of the stored hash, `password_initial` cleared, every other session deleted, audit row `password.changed`. The endpoint is rate limited per account and rejects passwords shorter than 12 characters, equal to the current or initial password, containing the email name, or with fewer than six distinct characters. The shared initial password lives only in `.local/private`; `scripts/preflight.py` fails production while any active user still has `password_initial`. Fonts are embedded from local files, so rendering makes no network requests. PDF printing is Linux compatible: `MASARA_PDF_BROWSER_PATH`, `MASARA_PDF_CHANNEL`, `MASARA_PDF_NO_SANDBOX=1` and `MASARA_PDF_DRY_RUN=1` control the renderer.

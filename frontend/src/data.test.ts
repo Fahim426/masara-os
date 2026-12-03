@@ -29,10 +29,10 @@ describe("navigation model", () => {
     expect(destinations("pipeline").map((d) => d.key)).toEqual(["crm"]);
   });
   it("handles no matches", () => expect(destinations("mango")).toEqual([]));
-  it("labels unimplemented modules as planned", () => {
+  it("marks every module live", () => {
     const live = nav.filter((n) => n.status === "live").map((n) => n.key);
-    expect(live).toEqual(["dashboard", "crm", "quotations", "projects", "workspace", "invoices", "accounts", "subscriptions", "reports", "settings"]);
-    expect(nav.find((n) => n.key === "documents")?.status).toBe("planned");
+    expect(live).toEqual(["dashboard", "crm", "quotations", "projects", "workspace", "invoices", "accounts", "subscriptions", "documents", "reports", "settings"]);
+    expect(nav.filter((n) => n.status !== "live")).toEqual([]);
     expect(destinations("reconcil").map((d) => d.key)).toEqual([]);
     expect(destinations("expense requests").map((d) => d.key)).toEqual(["accounts"]);
   });
@@ -56,4 +56,12 @@ it("separates administration from financial authority", () => {
   };
   expect(role(base)).toBe("Founder · Administrator");
   expect(role({ ...base, admin: false, canWriteFinance: true })).toBe("Finance founder");
+});
+
+describe("founder designations", () => {
+  const base = { id: 1, email: "a@b.test", name: "A", csrf: "", founder: true, admin: false } as unknown as User;
+  it("shows the stored designation and marks the finance seat", () => {
+    expect(role({ ...base, title: "Co-founder" })).toBe("Co-founder");
+    expect(role({ ...base, title: "Co-founder & CEO", canWriteFinance: true })).toBe("Co-founder & CEO · Finance seat");
+  });
 });

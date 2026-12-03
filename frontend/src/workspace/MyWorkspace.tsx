@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ArrowRight, CheckCircle2, Clock3, ListChecks, Send, Trash2, TriangleAlert } from "lucide-react";
+import { AsyncSelect } from "../components/AsyncSelect";
 import { useShell } from "../shell/Shell";
 import { Link } from "../shell/router";
 import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/states";
@@ -269,7 +270,7 @@ function TimeLog({ onSaved }: { onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [mine, setMine] = useState<Project[]>();
   useEffect(() => {
-    call<{ items: Project[] }>("?status=open&size=100&member_id=" + user.id, user)
+    call<{ items: Project[] }>("?status=open&size=1&member_id=" + user.id, user)
       .then((r) => setMine(r.items))
       .catch(() => setMine([]));
   }, [user]);
@@ -328,14 +329,7 @@ function TimeLog({ onSaved }: { onSaved: () => void }) {
         <form onSubmit={save} className="form-grid compact-grid">
           <label className="field">
             <span className="field-label">Project *</span>
-            <select required value={v.project_id} onChange={(e) => setV((x) => ({ ...x, project_id: e.target.value, task_id: "" }))}>
-              <option value="">Select a project</option>
-              {mine.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <AsyncSelect source="projects" name="Project" params={"status=open&member_id=" + user.id} value={v.project_id} onChange={(id) => setV((x) => ({ ...x, project_id: id, task_id: "" }))} placeholder="Search your projects…" none="Select a project" />
           </label>
           <label className="field">
             <span className="field-label">Task</span>

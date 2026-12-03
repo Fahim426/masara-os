@@ -1,58 +1,16 @@
 import {
-  ArrowRight,
   KeyRound,
   ShieldCheck,
   LockKeyhole,
   Sun,
   Moon,
 } from "lucide-react";
-import { currentNav, role } from "../data";
-import { icons, useShell } from "../shell/Shell";
-import { Link } from "../shell/router";
+import { role } from "../data";
+import { useShell } from "../shell/Shell";
 import { Badge, Card } from "../components/ui/states";
 import { Sessions } from "../Sessions";
 import { CompanySettings } from "../billing/CompanySettings";
-
-/** What each later module will deliver. Nothing here is presented as working. */
-const plans: Record<string, string[]> = {
-  documents: [
-    "Private files authorised through their parent record",
-    "Quotation, invoice and receipt PDFs with immutable originals",
-    "CRM attachments are already available on lead and client profiles",
-  ],
-};
-
-export function Planned() {
-  const n = currentNav();
-  const Icon = icons[n.key];
-  return (
-    <div className="page">
-      <div className="page-head">
-        <div>
-          <h1>{n.label}</h1>
-          <p>Planned module · {n.phase}. Not available yet.</p>
-        </div>
-        <Badge kind="planned">Planned</Badge>
-      </div>
-      <section className="card planned-card">
-        <Icon size={28} aria-hidden />
-        <h2>What this module will provide</h2>
-        <ul className="plan-list">
-          {(plans[n.key] || []).map((p) => (
-            <li key={p}>{p}</li>
-          ))}
-        </ul>
-        <p className="card-note">
-          Each later phase needs separate founder approval. No controls here
-          create or change records.
-        </p>
-        <Link href="/admin/dashboard" className="textlink">
-          Return to overview <ArrowRight size={14} />
-        </Link>
-      </section>
-    </div>
-  );
-}
+import { PasswordCard } from "../billing/PasswordCard";
 
 export function SettingsPage() {
   const { user, dark, setDark } = useShell();
@@ -64,6 +22,11 @@ export function SettingsPage() {
           <p>Profile, appearance and session security.</p>
         </div>
       </div>
+      {user.passwordInitial && (
+        <p className="toast error" role="alert">
+          You are still using the shared initial password. Change it below; every founder needs a unique password before production.
+        </p>
+      )}
       <div className="dash-row">
         <Card title="Profile">
           <dl className="stat-list">
@@ -105,19 +68,24 @@ export function SettingsPage() {
         <Card title="Active sessions">
           <Sessions csrf={user.csrf} />
         </Card>
-        <Card title="Account security" badge={<Badge kind="planned">Planned</Badge>}>
+        <Card title="Change password" badge={<Badge kind="live">Live</Badge>}>
+          <PasswordCard />
+        </Card>
+      </div>
+      <div className="dash-row">
+        <Card title="Account security" badge={<Badge kind="warn">Partly live</Badge>}>
           <ul className="plan-list icons">
             <li>
-              <KeyRound size={16} aria-hidden /> Password reset works today through a
-              custodian-issued, single-use recovery code.
+              <KeyRound size={16} aria-hidden /> Passwords can be changed here, and a
+              custodian-issued, single-use recovery code resets a forgotten one.
             </li>
             <li>
               <ShieldCheck size={16} aria-hidden /> Two-factor authentication: the
               session flow is ready for a challenge step before production.
             </li>
             <li>
-              <LockKeyhole size={16} aria-hidden /> Self-service password change,
-              encrypted backups and recovery drills are required before production.
+              <LockKeyhole size={16} aria-hidden /> Encrypted backups and recovery drills
+              are required before production.
             </li>
           </ul>
         </Card>

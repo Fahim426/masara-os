@@ -26,6 +26,8 @@ users = table(
     C("founder", Boolean, nullable=False),
     C("admin", Boolean, nullable=False),
     C("active", Boolean, nullable=False),
+    C("title", S(60), nullable=False, server_default=""),
+    C("password_initial", Boolean, nullable=False, server_default="0"),
 )
 seat = table(
     "finance_seat",

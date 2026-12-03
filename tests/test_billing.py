@@ -330,7 +330,9 @@ def test_issued_documents_are_immutable_and_snapshot_is_frozen(books, admin_db):
     client_id, _ = client_and_project(nora)
     p = nora.data("/profile", prefix=B)
     put = lambda **kw: nora.c.put(f"{B}/profile", json={**{k: v for k, v in p.items() if k not in ("warnings", "updated_at", "id", "updated_by")}, **kw}, headers=nora.h)
-    assert put(bank_name="First Test Bank", bank_iban="AE000000000000000000001").status_code == 200
+    assert put(bank_name="First Test Bank", bank_iban="AE070331234567890123456").status_code == 200
+    for bad in (dict(bank_iban="AE070331234567890123457"), dict(bank_iban="AE12"), dict(bank_swift="X"), dict(email="nope"), dict(website="not a site"), dict(credit_prefix=p["invoice_prefix"])):
+        assert put(**bad).status_code == 422, bad
     qid = issued_quote(nora, client_id)
     html = nora.c.get(f"{B}/documents/{qid}/preview.html").text
     assert "First Test Bank" in html and "Draft" not in html.split("<title>")[1].split("</title>")[0]

@@ -1,0 +1,4 @@
+DM Sans (Regular 400, Medium 500, SemiBold 600, Bold 700) is licensed under the SIL Open Font License 1.1; see OFL.txt.
+Copyright 2014 The DM Sans Project Authors (https://github.com/googlefonts/dm-fonts).
+Source: the npm package @fontsource/dm-sans 5.3.0 (free). It is embedded in generated PDFs as the document typeface in place of the Masara brand font, whose licence has not been confirmed.
+Fonts are stored locally and no network request is made at render time. If official licensed brand fonts are supplied, replace these files and update docrender.FONT_FILES.

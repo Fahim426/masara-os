@@ -263,3 +263,7 @@ Revision 0006 is additive and was applied after logical dumps of both schemas. F
 ## Phase 5 addendum: migration 0007
 
 Adds `company_profile`, `documents`, `document_lines`, `payments`, `payment_allocations` and `document_events`. Issued documents and their lines are frozen by triggers; payments, allocations and events are append-only; the runtime user cannot delete documents. Each issued document stores its snapshot JSON, SHA-256 and the posting event id (unique).
+
+## Final refinements addendum: migration 0008
+
+Adds `users.title` (display designation, default empty) and `users.password_initial` (boolean, default false) plus the `change_password(target, current_hash, replacement_hash, keep_session)` DEFINER procedure. Additive and reversible; no records are deleted. Retired accounts keep their rows, assignments and audit history with `active = 0` and no sessions. A dump is taken first with `scripts/backup.py`.

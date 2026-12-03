@@ -45,7 +45,7 @@ for (const [index, device] of ["desktop", "tablet", "mobile"].entries()) {
   });
 }
 
-test("sidebar, search, planned module, notifications, theme and logout", async ({ page }) => {
+test("sidebar, search, documents module, notifications, theme and logout", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await login(page, 3);
   const nav = page.getByRole("navigation", { name: "Main navigation" });
@@ -67,9 +67,11 @@ test("sidebar, search, planned module, notifications, theme and logout", async (
   await expect(page).toHaveURL(/\/admin\/subscriptions$/);
   await expect(page.getByRole("heading", { name: "Subscriptions & Renewals" })).toBeVisible();
   await expect(page.getByText(/Costs here are estimates, not transactions/)).toBeVisible();
-  // Modules from later phases stay clearly planned.
+  // The central Documents module is live and searchable.
   await nav.getByRole("link", { name: "Documents" }).click();
-  await expect(page.getByText(/Planned module/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documents", exact: true })).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "Search documents" })).toBeVisible();
+  await expect(page.getByText(/Planned module/)).toHaveCount(0);
   // Create menu: quotations are live for every founder; invoicing actions are finance-founder only.
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("menuitem", { name: /New quotation/ })).not.toHaveAttribute("aria-disabled", "true");

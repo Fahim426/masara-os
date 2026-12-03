@@ -5,7 +5,7 @@ import { Recovery } from "./Recovery";
 import { api, currentNav, type User } from "./data";
 import { Shell } from "./shell/Shell";
 import { useLocation } from "./shell/router";
-import { Planned, SettingsPage } from "./pages/Modules";
+import { SettingsPage } from "./pages/Modules";
 import { Skeleton } from "./components/ui/states";
 import "./style.css";
 import "./app.css";
@@ -27,6 +27,7 @@ const Subscriptions = lazy(() =>
   import("./subscriptions/Subscriptions").then((m) => ({ default: m.Subscriptions })),
 );
 const Billing = lazy(() => import("./billing/Billing").then((m) => ({ default: m.Billing })));
+const Documents = lazy(() => import("./documents/Documents").then((m) => ({ default: m.Documents })));
 const Reports = lazy(() => import("./reports/Reports").then((m) => ({ default: m.Reports })));
 const MyWorkspace = lazy(() =>
   import("./workspace/MyWorkspace").then((m) => ({ default: m.MyWorkspace })),
@@ -57,10 +58,12 @@ function Page() {
       <Billing kind="invoice" />
     ) : n.key === "reports" ? (
       <Reports />
+    ) : n.key === "documents" ? (
+      <Documents />
     ) : n.key === "settings" ? (
       <SettingsPage />
     ) : (
-      <Planned />
+      <Documents />
     );
   return (
     <Suspense fallback={<Skeleton className="page-skeleton" />}>{page}</Suspense>

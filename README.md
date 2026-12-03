@@ -1,12 +1,15 @@
 # MASARA OS · Local founder workspace
 
-Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in using the generated password for one of the four synthetic founders in [.local/private/development-founders.json](.local/private/development-founders.json). The file is generated per installation, restricted to the Windows account running setup and excluded from source control. Browser automation uses a separate set of passwords.
+Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in with one of the four founder accounts below. They share one initial password, kept in `.local/private/founder-initial-password.txt` (restricted to the Windows account running setup and excluded from source control). Each founder must change it in **Settings → Change password**; production is blocked until they do. Browser automation uses a separate set of synthetic accounts that exist only in the test schema.
 
-| Synthetic account | Authority |
-|---|---|
-| nora@masara.test | Founder with the single finance seat |
-| amir@masara.test | Founder with administration flag and financial read access |
-| leila@masara.test, omar@masara.test | Founders with financial read access |
+| Account | Designation | Authority |
+|---|---|---|
+| shahin@masaraai.com | Co-founder | The single finance seat: approves, posts and edits finance |
+| fahim@masaraai.com | Co-founder | Read-only finance; submits expense requests |
+| abner@masaraai.com | Co-founder | Read-only finance; submits expense requests |
+| hafiz@masaraai.com | Co-founder & CEO | Read-only finance; submits expense requests |
+
+No account has a technical administrator privilege. All other accounts, including the earlier demonstration accounts, are retired (inactive, sessions revoked, history kept).
 
 Use the numeric loopback hostname in the link. The server checks that exact host and origin. A fresh browser may show a certificate warning because this workspace generates its own local TLS certificate. Compare the certificate against `.local/private/cert.pem` before continuing for this address. Setup does not install a system-wide trust root.
 
@@ -60,7 +63,7 @@ For local recovery, the trusted machine operator verifies the synthetic account 
 
 ```powershell
 $env:MASARA_ENV = 'development'
-.venv\Scripts\python.exe -m backend.recovery nora@masara.test
+.venv\Scripts\python.exe -m backend.recovery shahin@masaraai.com
 ```
 
 The command prints the private handoff file path. Give its contents only to that account owner. Select **Reset password** on the login page. The code expires in 20 minutes and can be redeemed once. A newer code supersedes the previous one. Successful reset invalidates all sessions for that user. Remove the local handoff file after use. There is no email delivery in this phase.
@@ -79,7 +82,19 @@ npm.cmd run e2e
 Pop-Location
 ```
 
-The browser suite empties the finance tables of the isolated test schema before it runs, then writes the desktop, tablet, mobile and dark-mode captures to [Phase 2](docs/screenshots/phase2/), [Phase 3](docs/screenshots/phase3/) and [Phase 4](docs/screenshots/phase4/) screenshots. After signing in, open [CRM and sales](https://127.0.0.1:8443/admin/crm), [Projects](https://127.0.0.1:8443/admin/projects), [My Workspace](https://127.0.0.1:8443/admin/workspace), [Finance](https://127.0.0.1:8443/admin/accounts) or [Subscriptions & Renewals](https://127.0.0.1:8443/admin/subscriptions). The [Phase 5 report](docs/PHASE_5_COMPLETION.md) records quotations, invoices, payments, document rendering and migration 0007; the [Phase 6 report](docs/PHASE_6_COMPLETION.md) records reports, timelines, search and notifications. Screenshots are in [Phase 5](docs/screenshots/phase5/) and [Phase 6](docs/screenshots/phase6/); synthetic sample PDFs are in [docs/samples](docs/samples/) and regenerate with `.venv\Scripts\python.exe scripts/sample_documents.py`. PDF generation needs Node with the frontend `playwright` package and Microsoft Edge. The [Phase 4 report](docs/PHASE_4_COMPLETION.md) records the accounting rules, migration 0006, worked AED examples, verification and limitations. The [Phase 3 report](docs/PHASE_3_COMPLETION.md) records the delivery features, migration 0005, verification and limitations. The [Phase 2 report](docs/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.
+The browser suite empties the finance tables of the isolated test schema before it runs, then writes the desktop, tablet, mobile and dark-mode captures to [Phase 2](docs/screenshots/phase2/), [Phase 3](docs/screenshots/phase3/) and [Phase 4](docs/screenshots/phase4/) screenshots. After signing in, open [CRM and sales](https://127.0.0.1:8443/admin/crm), [Projects](https://127.0.0.1:8443/admin/projects), [My Workspace](https://127.0.0.1:8443/admin/workspace), [Finance](https://127.0.0.1:8443/admin/accounts) or [Subscriptions & Renewals](https://127.0.0.1:8443/admin/subscriptions). The [Phase 5 report](docs/PHASE_5_COMPLETION.md) records quotations, invoices, payments, document rendering and migration 0007; the [Phase 6 report](docs/PHASE_6_COMPLETION.md) records reports, timelines, search and notifications. Screenshots are in [Phase 5](docs/screenshots/phase5/) and [Phase 6](docs/screenshots/phase6/); synthetic sample PDFs are in [docs/samples](docs/samples/) and regenerate with `.venv\Scripts\python.exe scripts/sample_documents.py`. PDF generation needs Node and Playwright (`npm ci` in `tools/pdf`, or the frontend install) and a Chromium engine: Microsoft Edge on Windows, or on Linux Playwright's own Chromium (`npx playwright-core install chromium`, free; set `MASARA_PDF_NO_SANDBOX=1` inside containers, `MASARA_PDF_BROWSER_PATH` or `MASARA_PDF_CHANNEL` to choose a browser). Documents are set in DM Sans, embedded from local files. The [Phase 4 report](docs/PHASE_4_COMPLETION.md) records the accounting rules, migration 0006, worked AED examples, verification and limitations. The [Phase 3 report](docs/PHASE_3_COMPLETION.md) records the delivery features, migration 0005, verification and limitations. The [Phase 2 report](docs/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.
+
+## Founder accounts, backups and release checks
+
+```powershell
+.venv\Scripts\python.exe scripts/backup.py before-change     # mysqldump of both schemas into .local/backups
+$env:MASARA_ENV = 'development'
+.venv\Scripts\python.exe scripts/onboard_founders.py        # idempotent: four founders, retire the rest, seat = Shahin
+.venv\Scripts\python.exe scripts/verify_founders.py         # live login and permission check against https://127.0.0.1:8443
+.venv\Scripts\python.exe scripts/preflight.py               # production gate; exits 1 while blockers remain
+```
+
+`scripts/local.py migrate` applies migration 0008 (`users.title`, `users.password_initial`, the `change_password` procedure). Preflight lists every active account that still has the initial password, any technical admin and any wrong seat holder; it is expected to fail until the founders have changed their passwords. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
 
 ## Finance database notes
 

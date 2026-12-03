@@ -4,7 +4,7 @@ import re
 from datetime import date as Date
 from decimal import Decimal
 from typing import Annotated, Literal
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator, model_validator
 from .finance_models import AMOUNT, Money, _money
 
 QTY = re.compile(r"\d{1,9}(\.\d{1,3})?")
@@ -139,3 +139,45 @@ class ProfileIn(Model):
     invoice_terms: Annotated[str, Field(max_length=4000)] = ""
     footer_text: Annotated[str, Field(max_length=200)] = ""
     version: int
+
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v):
+        if v and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s.]{2,}", v):
+            raise ValueError("Enter a valid email address")
+        return v
+
+    @field_validator("website")
+    @classmethod
+    def _website(cls, v):
+        if v and not re.fullmatch(r"(https?://)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+(/\S*)?", v):
+            raise ValueError("Enter a valid website address, for example masaraai.com")
+        return v
+
+    @field_validator("bank_iban")
+    @classmethod
+    def _iban(cls, v):
+        v = re.sub(r"\s+", "", v).upper()
+        if not v:
+            return v
+        if not re.fullmatch(r"[A-Z]{2}\d{2}[A-Z0-9]{11,30}", v) or (v[:2] == "AE" and len(v) != 23):
+            raise ValueError("Enter a valid IBAN (UAE IBANs have 23 characters)")
+        digits = "".join(str(int(c, 36)) for c in v[4:] + v[:4])
+        if int(digits) % 97 != 1:
+            raise ValueError("This IBAN fails its check digits. Re-check it against the bank letter")
+        return v
+
+    @field_validator("bank_swift")
+    @classmethod
+    def _swift(cls, v):
+        v = v.replace(" ", "").upper()
+        if v and not re.fullmatch(r"[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?", v):
+            raise ValueError("Enter an 8 or 11 character SWIFT/BIC code")
+        return v
+
+    @model_validator(mode="after")
+    def _distinct_prefixes(self):
+        prefixes = [self.quote_prefix, self.invoice_prefix, self.receipt_prefix, self.credit_prefix]
+        if len(set(prefixes)) != 4:
+            raise ValueError("Each document type needs its own number prefix")
+        return self

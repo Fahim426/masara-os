@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { amount } from "../data";
+import { AsyncSelect } from "../components/AsyncSelect";
 import { useShell } from "../shell/Shell";
 import { Link, navigate, useLocation } from "../shell/router";
 import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/states";
@@ -267,35 +268,19 @@ export function ProjectsWorkspace() {
 /** New task from the Create menu: choose a project, then its team and milestones apply. */
 function QuickTask({ projectId, onClose, onSaved }: { projectId: number; onClose: () => void; onSaved: (id: number) => void }) {
   const { user } = useShell();
-  const [list, setList] = useState<Project[]>();
   const [chosen, setChosen] = useState(projectId);
   const [detail, setDetail] = useState<Project>();
-  useEffect(() => {
-    call<{ items: Project[] }>("?status=open&size=100", user).then((r) => setList(r.items)).catch(() => setList([]));
-  }, [user]);
   useEffect(() => {
     if (!chosen) return setDetail(undefined);
     call<Project>("/" + chosen, user).then(setDetail).catch(() => setDetail(undefined));
   }, [chosen, user]);
-  if (!list) return null;
   if (!chosen)
     return (
       <Modal title="New task" onClose={onClose}>
-        {!list.length ? (
-          <Empty title="No open projects" text="Create a project first, then add its tasks." />
-        ) : (
-          <label className="field wide">
-            <span className="field-label">Project</span>
-            <select autoFocus value="" onChange={(e) => setChosen(Number(e.target.value))}>
-              <option value="">Select a project</option>
-              {list.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} · {p.client_name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <label className="field wide">
+          <span className="field-label">Project</span>
+          <AsyncSelect source="projects" name="Project" params="status=open" value="" onChange={(id) => id && setChosen(Number(id))} placeholder="Search open projects…" none="Select a project" />
+        </label>
       </Modal>
     );
   if (!detail) return null;

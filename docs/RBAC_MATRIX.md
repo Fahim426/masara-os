@@ -62,3 +62,7 @@ Exercise each matrix row using an employee, employee admin, ordinary founder, fo
 | Edit company profile | Yes | No | No |
 | Read documents, reports, timelines, search | Yes | Yes | No |
 Enforced on the server; the UI hides what the server would refuse.
+
+## Final refinements addendum
+
+Exactly four accounts are active: Shahin (finance seat), Fahim, Abner and Hafiz (Co-founder & CEO). None has the technical administrator flag. Designations are display titles only and confer no authority. Every active founder may change their own password (`POST /me/password`, current password and CSRF required); doing so signs out their other sessions. The Documents index is readable by founders and lists billing and finance sources only for accounts with finance read access; another founder's draft expense request files stay hidden.

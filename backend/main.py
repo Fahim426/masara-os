@@ -27,6 +27,7 @@ from .projects import router as projects_router, overview as projects_overview
 from .finance import router as finance_router, overview as finance_overview
 from .billing import router as billing_router
 from .reports import router as reports_router, home_billing
+from .documents import router as documents_router
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
@@ -121,6 +122,39 @@ def reset_password(body: Reset, request: Request, db=Depends(database)):
     db.commit()
     if not accepted:
         raise HTTPException(403, "Invalid or expired recovery code")
+    return {"ok": True}
+
+
+class PasswordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    current: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=12, max_length=256)
+
+
+@api.post("/me/password")
+def change_password(body: PasswordChange, request: Request, db=Depends(database)):
+    """Change the signed-in founder's own password; every other session of theirs is revoked."""
+    user = identity(db, request, True)
+    rate_limit(db, request, "password:" + user["email"])
+    row = db.execute(select(users.c.password_hash).where(users.c.id == user["id"])).first()
+    if not verify_password(row[0], body.current):
+        record(db, "password.change.denied", user["id"])
+        db.commit()
+        raise HTTPException(403, "The current password is incorrect")
+    if body.password == body.current:
+        raise HTTPException(422, "Choose a password different from the current one")
+    local = user["email"].split("@")[0].lower()
+    if local in body.password.lower() or body.password.lower() in ("password1234", "masaraai1234"):
+        raise HTTPException(422, "The password is too easy to guess. Avoid your name and the initial password")
+    if len({c for c in body.password}) < 6:
+        raise HTTPException(422, "Use a more varied password")
+    changed = db.scalar(
+        text("CALL change_password(:uid,:old,:new,:keep)"),
+        {"uid": user["id"], "old": row[0], "new": hasher.hash(body.password), "keep": digest(request.cookies[COOKIE])},
+    )
+    db.commit()
+    if not changed:
+        raise HTTPException(409, "The password could not be changed. Try again")
     return {"ok": True}
 
 
@@ -223,6 +257,7 @@ app.include_router(projects_router)
 app.include_router(finance_router)
 app.include_router(billing_router)
 app.include_router(reports_router)
+app.include_router(documents_router)
 dist = ROOT / "frontend" / "dist"
 for folder in ("assets", "brand"):
     app.mount("/admin/" + folder, StaticFiles(directory=dist / folder, check_dir=False))

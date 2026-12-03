@@ -1,4 +1,4 @@
-"""Render synthetic sample documents (no database, fictional client and bank data) for visual review.
+r"""Render synthetic sample documents (no database, fictional client and bank data) for visual review.
 
 Usage: .venv\Scripts\python.exe scripts/sample_documents.py [output-folder]
 The samples use the same renderer as production PDFs. Nothing here touches MySQL.
@@ -42,14 +42,14 @@ BASE = dict(company=COMPANY, bill_to=BILL, lines=LINES, currency="AED", draft=Fa
 def quotation():
     return dict(BASE, kind="quotation", title="Quotation", number="MAS-Q-2026-001",
         meta=[["Quote no.", "MAS-Q-2026-001"], ["Date", "01 Dec 2026"], ["Valid until", "15 Dec 2026"]],
-        totals=[dict(label="Sub total", value="3083.00"), dict(label="Discount", value="– 1,000.00")],
+        totals=[dict(label="Sub total", value="3,083.00"), dict(label="Discount", value="– 1,000.00")],
         grand=dict(label="Total", value="AED 2,083.00"), words=dirhams_in_words("2083"), show_acceptance=True)
 
 
 def invoice():
     return dict(BASE, kind="invoice", title="Invoice", number="MAS-INV-2026-002",
         meta=[["Invoice no.", "MAS-INV-2026-002"], ["Date", "10 Dec 2026"], ["Due date", "24 Dec 2026"], ["Type", "Final"], ["Quotation", "MAS-Q-2026-001"]],
-        totals=[dict(label="Sub total", value="3083.00"), dict(label="Discount", value="– 1,000.00"), dict(label="Invoice total", value="2083.00", strong=True), dict(label="Less: advance applied", value="– 416.60")],
+        totals=[dict(label="Sub total", value="3,083.00"), dict(label="Discount", value="– 1,000.00"), dict(label="Invoice total", value="2,083.00", strong=True), dict(label="Less: advance applied", value="– 416.60")],
         grand=dict(label="Amount due", value="AED 1,666.40"), words=dirhams_in_words("1666.40"), terms=TERMS[:3])
 
 
@@ -78,7 +78,7 @@ def long_quotation():
 
 def report():
     return dict(key="sample", title="Invoiced, recognized revenue and cash", group="Financial", currency="AED", period=dict(start="2026-12-01", end="2026-12-31"),
-        summary=[dict(label="Invoiced", value="2499.60", kind="money", note=""), dict(label="Recognized revenue", value="2083.00", kind="money", note=""), dict(label="Cash inflows", value="1416.60", kind="money", note="")],
+        summary=[dict(label="Invoiced", value="2499.60", kind="money", note=""), dict(label="Recognized revenue", value="2,083.00", kind="money", note=""), dict(label="Cash inflows", value="1416.60", kind="money", note="")],
         sections=[dict(title="By month", header=["Month", "Invoiced", "Recognized", "Cash"], rows=[["Dec 2026", "2499.60", "2083.00", "1416.60"], ["Total", "2499.60", "2083.00", "1416.60"]], numeric=[1, 2, 3])],
         notes=["Sample data. Invoiced, recognized and cash figures are different measures."])
 

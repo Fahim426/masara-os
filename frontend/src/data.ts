@@ -94,8 +94,7 @@ export const nav: NavItem[] = [
     key: "documents",
     label: "Documents",
     route: "documents",
-    status: "planned",
-    phase: "Not part of the current release",
+    status: "live",
   },
   {
     key: "reports",
@@ -136,6 +135,8 @@ export interface User {
   email: string;
   csrf: string;
   admin: boolean;
+  title?: string;
+  passwordInitial?: boolean;
   founder: boolean;
   canReadFinance: boolean;
   canWriteFinance: boolean;
@@ -162,6 +163,7 @@ export interface Overview {
   } | null;
 }
 export function role(u: User) {
+  if (u.title) return u.title + (u.canWriteFinance ? " · Finance seat" : "");
   return u.canWriteFinance
     ? "Finance founder"
     : u.admin

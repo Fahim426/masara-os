@@ -7,7 +7,7 @@ import { dubaiDate, dubaiToday, type Row } from "../crm/model";
 import { Modal } from "../projects/Forms";
 import { aed, cleanAmount, fin, validAmount } from "../finance/api";
 import { Field } from "../finance/Forms";
-import type { User } from "../data";
+import { AsyncSelect } from "../components/AsyncSelect";
 import {
   bill, docWord, pdfHref, previewHref, statusLabel,
   type DocDetail, type DocKind, type DocRow, type Payment, type Plan,
@@ -15,7 +15,6 @@ import {
 import "../finance/finance.css";
 import "./billing.css";
 
-type Option = { id: number; name: string };
 type LineDraft = { title: string; description: string; quantity: string; rate: string; discount_kind: string; discount_value: string };
 const blankLine = (): LineDraft => ({ title: "", description: "", quantity: "1", rate: "", discount_kind: "none", discount_value: "0" });
 const discounts: [string, string][] = [["none", "No discount"], ["percent", "Percentage"], ["fixed", "Fixed amount (AED)"], ["complimentary", "Complimentary"]];
@@ -25,17 +24,6 @@ function statusKind(s: string) {
 }
 export function StatusPill({ status }: { status: string }) {
   return <span className={"status-pill " + statusKind(status)}>{statusLabel[status] || status}</span>;
-}
-
-function useOptions(path: string, user: User) {
-  const [items, setItems] = useState<Option[]>([]);
-  useEffect(() => {
-    fetch("/api/erp/v1" + path, { headers: { "X-CSRF-Token": user.csrf } })
-      .then((r) => (r.ok ? r.json() : { items: [] }))
-      .then((r) => setItems((r.items || []).map((x: Row) => ({ id: x.id, name: String(x.name || x.title || x.company || x.id) }))))
-      .catch(() => setItems([]));
-  }, [path, user]);
-  return items;
 }
 
 function useParams() {
@@ -670,10 +658,6 @@ const lineBody = (l: LineDraft) => ({
 
 function Editor({ kind, editId, presetParent, presetType, onClose, onSaved }: { kind: "quotation" | "invoice"; editId?: number; presetParent?: number; presetType?: string; onClose: () => void; onSaved: (id: number, text: string) => void }) {
   const { user } = useShell();
-  const clients = useOptions("/crm/clients?size=100", user);
-  const leads = useOptions("/crm/leads?size=100", user);
-  const projects = useOptions("/projects?size=100", user);
-  const [accepted, setAccepted] = useState<DocRow[]>([]);
   const [v, setV] = useState({ client_id: "", lead_id: "", project_id: "", parent_id: presetParent ? String(presetParent) : "", inv_type: presetType || "advance", title: "", reference: "", due_date: "", notes: "", terms: "", advance_apply: "" });
   const [lines, setLines] = useState<LineDraft[]>([blankLine()]);
   const [version, setVersion] = useState<number>();
@@ -687,10 +671,6 @@ function Editor({ kind, editId, presetParent, presetType, onClose, onSaved }: { 
   const key = useRef(crypto.randomUUID());
   const set = (k: string, value: string) => setV((x) => ({ ...x, [k]: value }));
 
-  useEffect(() => {
-    if (kind !== "invoice") return;
-    bill<{ items: DocRow[] }>("/documents?kind=quotation&status=accepted&size=100", user).then((r) => setAccepted(r.items)).catch(() => setAccepted([]));
-  }, [kind, user]);
 
   // Editing an existing draft.
   useEffect(() => {
@@ -806,10 +786,7 @@ function Editor({ kind, editId, presetParent, presetType, onClose, onSaved }: { 
             {kind === "invoice" && (
               <>
                 <Field label="Quotation" hint="Link an accepted quotation to bill against it.">
-                  <select value={v.parent_id} onChange={(e) => set("parent_id", e.target.value)}>
-                    <option value="">No quotation (standalone)</option>
-                    {accepted.map((q) => <option key={q.id} value={q.id}>{q.number} · {q.client_name}</option>)}
-                  </select>
+                  <AsyncSelect source="accepted-quotations" name="Quotation" value={v.parent_id} onChange={(id) => set("parent_id", id)} placeholder="Search accepted quotations…" none="No quotation (standalone)" />
                 </Field>
                 <Field label="Invoice type" required>
                   <select value={v.inv_type} onChange={(e) => set("inv_type", e.target.value)}>
@@ -822,24 +799,15 @@ function Editor({ kind, editId, presetParent, presetType, onClose, onSaved }: { 
               </>
             )}
             <Field label="Client" required={kind === "invoice"}>
-              <select value={v.client_id} onChange={(e) => set("client_id", e.target.value)}>
-                <option value="">{kind === "quotation" ? "Choose client…" : "Choose…"}</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+              <AsyncSelect source="clients" name="Client" value={v.client_id} onChange={(id) => set("client_id", id)} placeholder="Search clients…" />
             </Field>
             {kind === "quotation" && (
               <Field label="Or lead" hint="A lead becomes a client when the quotation is accepted.">
-                <select value={v.lead_id} onChange={(e) => set("lead_id", e.target.value)}>
-                  <option value="">None</option>
-                  {leads.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select>
+                <AsyncSelect source="leads" name="Lead" value={v.lead_id} onChange={(id) => set("lead_id", id)} placeholder="Search leads…" />
               </Field>
             )}
             <Field label="Project">
-              <select value={v.project_id} onChange={(e) => set("project_id", e.target.value)}>
-                <option value="">No project</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <AsyncSelect source="projects" name="Project" value={v.project_id} onChange={(id) => set("project_id", id)} placeholder="Search projects…" none="No project" />
             </Field>
             <Field label="Subject"><input value={v.title} onChange={(e) => set("title", e.target.value)} maxLength={180} /></Field>
             <Field label="Client reference"><input value={v.reference} onChange={(e) => set("reference", e.target.value)} maxLength={80} /></Field>
@@ -872,7 +840,6 @@ function Editor({ kind, editId, presetParent, presetType, onClose, onSaved }: { 
 
 function PaymentDialog({ presetInvoice, onClose, onSaved }: { presetInvoice?: number; onClose: () => void; onSaved: (t: string) => void }) {
   const { user } = useShell();
-  const clients = useOptions("/crm/clients?size=100", user);
   const [accounts, setAccounts] = useState<{ id: number; name: string; control: string; active: boolean }[]>([]);
   const [clientId, setClientId] = useState("");
   const [open, setOpen] = useState<DocRow[]>([]);
@@ -903,7 +870,7 @@ function PaymentDialog({ presetInvoice, onClose, onSaved }: { presetInvoice?: nu
   }, [presetInvoice, user]);
   useEffect(() => {
     if (!clientId) return setOpen([]);
-    bill<{ items: DocRow[] }>(`/documents?kind=invoice&client_id=${clientId}&size=200`, user)
+    bill<{ items: DocRow[] }>(`/documents?kind=invoice&open=true&client_id=${clientId}&size=200`, user)
       .then((r) => setOpen(r.items.filter((i) => ["issued", "partial", "overdue"].includes(i.status_effective))))
       .catch(() => setOpen([]));
   }, [clientId, user]);
@@ -932,10 +899,7 @@ function PaymentDialog({ presetInvoice, onClose, onSaved }: { presetInvoice?: nu
     <Modal title="Record customer payment" onClose={onClose} busy={busy} wide>
       <form className="form-grid" onSubmit={(e) => { e.preventDefault(); save(); }}>
         <Field label="Customer" required>
-          <select value={clientId} onChange={(e) => { setClientId(e.target.value); setAlloc({}); }}>
-            <option value="">Choose…</option>
-            {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
+          <AsyncSelect source="clients" name="Customer" value={clientId} onChange={(id) => { setClientId(id); setAlloc({}); }} placeholder="Search customers…" />
         </Field>
         <Field label="Received into" required>
           <select value={v.cash} onChange={(e) => setV({ ...v, cash: e.target.value })} required>
@@ -1035,7 +999,7 @@ function CreditUseDialog({ d, mode, onClose, onDone }: { d: DocDetail; mode: "ap
         setCash(String((c.find((x) => x.control === "bank") || c[0])?.id || ""));
       }).catch(() => undefined);
     else if (d.client_id)
-      bill<{ items: DocRow[] }>(`/documents?kind=invoice&client_id=${d.client_id}&size=200`, user).then((r) => setOpen(r.items.filter((i) => ["issued", "partial", "overdue"].includes(i.status_effective)))).catch(() => undefined);
+      bill<{ items: DocRow[] }>(`/documents?kind=invoice&open=true&client_id=${d.client_id}&size=200`, user).then((r) => setOpen(r.items.filter((i) => ["issued", "partial", "overdue"].includes(i.status_effective)))).catch(() => undefined);
   }, [mode, d.client_id, user]);
   async function go() {
     setBusy(true);

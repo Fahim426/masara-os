@@ -114,6 +114,8 @@ def identity(db, request: Request, write=False):
         "name": row["name"],
         "email": row["email"],
         "admin": row["admin"],
+        "title": row["title"],
+        "passwordInitial": bool(row["password_initial"]),
         "founder": bool(row["founder"]),
         "canReadFinance": row["founder"],
         "canWriteFinance": bool(finance),

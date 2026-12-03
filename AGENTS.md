@@ -1,6 +1,6 @@
 # MASARA OS project rules
 
-MASARA OS is Masara AI's private, single-company ERP. Phases 1 to 3 are approved. Phase 4 is approved locally. Phases 5 and 6 (quotations, invoices, payments, reports and integration) are implemented locally and awaiting founder review. See the [local runbook](README.md), [project status](PROJECT_STATUS.md) and the phase reports ([Phase 1](docs/PHASE_1_COMPLETION.md), [Phase 2](docs/PHASE_2_COMPLETION.md), [Phase 3](docs/PHASE_3_COMPLETION.md), [Phase 4](docs/PHASE_4_COMPLETION.md), [Phase 5](docs/PHASE_5_COMPLETION.md), [Phase 6](docs/PHASE_6_COMPLETION.md)) for the running system. The [product requirements](docs/PRODUCT_REQUIREMENTS.md) and [phase gates](docs/IMPLEMENTATION_ROADMAP.md) describe the wider design. Later phases and production require separate authorization.
+MASARA OS is Masara AI's private, single-company ERP. Phases 1 to 3 are approved. Phase 4 is approved locally. Phases 5 and 6 (quotations, invoices, payments, reports and integration) and the final refinements before Phase 7 ([report](docs/FINAL_REFINEMENTS_REPORT.md)) are implemented locally and awaiting founder review. See the [local runbook](README.md), [project status](PROJECT_STATUS.md) and the phase reports ([Phase 1](docs/PHASE_1_COMPLETION.md), [Phase 2](docs/PHASE_2_COMPLETION.md), [Phase 3](docs/PHASE_3_COMPLETION.md), [Phase 4](docs/PHASE_4_COMPLETION.md), [Phase 5](docs/PHASE_5_COMPLETION.md), [Phase 6](docs/PHASE_6_COMPLETION.md)) for the running system. The [product requirements](docs/PRODUCT_REQUIREMENTS.md) and [phase gates](docs/IMPLEMENTATION_ROADMAP.md) describe the wider design. Later phases and production require separate authorization.
 
 ## Boundaries
 
@@ -38,7 +38,9 @@ Future quotations use manually entered services, descriptions and prices. There 
 | abner@masaraai.com | Founder, financial read-only |
 | hafiz@masaraai.com | Founder, financial read-only |
 
-Technical administration confers no financial editing authority. Local work uses the four synthetic accounts. Production requires secure individual onboarding and unique credentials.
+Technical administration confers no financial editing authority. The four identities above are the only active accounts in the development database (migration 0008 added `users.title` and `users.password_initial`). No founder holds a technical administrator flag or designation. All four start with one shared initial password kept in `.local/private/founder-initial-password.txt`; each founder changes it in Settings, and `scripts/preflight.py` blocks production while any account still has the initial password, a technical admin or a wrong seat holder. Synthetic accounts (Nora, Amir, Leila, Omar) exist only in the isolated test schema. Retired accounts stay inactive with their records, assignments and audit history preserved.
+
+Documents (quotations, invoices, receipts, credit notes) use the DM Sans family (SIL OFL, files and licence in `backend/assets/fonts/dm-sans`), embedded in every PDF. The Documents module is a read-only index over each source's own permissions.
 
 ## Approved product scope (recorded December 2026)
 

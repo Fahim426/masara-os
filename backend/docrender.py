@@ -5,12 +5,14 @@ single source of truth for the live preview and the PDF. ``render_pdf`` prints t
 HTML with the local Microsoft Edge (Chromium) engine in headless mode; no network and
 no paid service is used. The renderer holds no database access and no authority to post.
 
-Fonts: Inter (SIL Open Font License) is embedded from ``backend/assets/fonts`` as the
-licensed stand-in for Masara Sans until the brand's own font files are supplied. Chromium
-subsets and embeds every font it uses in the PDF.
+Fonts: DM Sans (SIL Open Font License; Regular 400, Medium 500, SemiBold 600, Bold 700) is
+stored in ``backend/assets/fonts/dm-sans`` with its licence and embedded as the document
+typeface, since no licensed Masara brand font is available. Chromium subsets and embeds every
+font it uses in the PDF.
 """
 
 import base64
+import json
 import html
 import shutil
 import subprocess
@@ -38,12 +40,16 @@ def _data_uri(path: Path, mime: str) -> str:
 
 
 def _font_css() -> str:
+    """DM Sans 400/500/600/700 (SIL OFL), latin and latin-ext subsets, embedded as data URIs."""
+    ranges = json.loads((FONTS / "dm-sans" / "unicode-ranges.json").read_text())
     faces = []
-    for weight, name in ((400, "Regular"), (500, "Medium"), (600, "SemiBold"), (700, "Bold")):
-        uri = _data_uri(FONTS / f"Inter-{name}.ttf", "font/ttf")
-        faces.append(
-            f"@font-face{{font-family:'MasaraDoc';font-weight:{weight};font-style:normal;src:url({uri}) format('truetype');}}"
-        )
+    for weight in (400, 500, 600, 700):
+        for subset in ("latin-ext", "latin"):
+            uri = _data_uri(FONTS / "dm-sans" / f"dm-sans-{subset}-{weight}-normal.woff2", "font/woff2")
+            faces.append(
+                f"@font-face{{font-family:'DM Sans';font-weight:{weight};font-style:normal;"
+                f"src:url({uri}) format('woff2');unicode-range:{ranges[subset]};}}"
+            )
     return "".join(faces)
 
 
@@ -57,7 +63,7 @@ table.flow > * > tr > td { padding: 0; }
 .sp-bot { height: 26mm; }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
-body { font-family: 'MasaraDoc', 'Segoe UI', Arial, sans-serif; color: #0F2E23; font-size: 9.4pt; line-height: 1.38; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font-family: 'DM Sans', 'Segoe UI', 'Liberation Sans', Arial, sans-serif; color: #0F2E23; font-size: 9.4pt; line-height: 1.38; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .sheet { padding: 0 16mm; position: relative; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; }
 .top img { height: 15mm; width: auto; display: block; }
@@ -105,6 +111,7 @@ table.kv { border-collapse: collapse; font-size: 8.4pt; }
 table.kv td { padding: 0.7mm 6mm 0.7mm 0; vertical-align: top; }
 table.kv td:first-child { color: #4b6157; white-space: nowrap; }
 table.kv td:last-child { font-weight: 500; overflow-wrap: anywhere; }
+.kv2 { display: flex; gap: 10mm; }
 .sign { margin-top: 13mm; border-top: 0.25mm solid #b9c5bd; padding-top: 1.6mm; font-size: 7.4pt; color: #5b6f66; }
 .stamp { margin-top: 1mm; font-size: 8.4pt; font-weight: 500; }
 .apply { width: 100%; border-collapse: collapse; margin-top: 5mm; font-size: 8.8pt; }
@@ -193,8 +200,14 @@ def render_html(s: dict, embed: bool = True) -> str:
     bank = s.get("bank") or []
     bank_html = ""
     if bank:
-        kv = "".join(f"<tr><td>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in bank)
-        bank_html = f'<div><p class="label">Bank details</p><table class="kv">{kv}</table></div>'
+        def kv_table(rows):
+            return '<table class="kv">' + "".join(f"<tr><td>{e(k)}</td><td>{e(v)}</td></tr>" for k, v in rows) + "</table>"
+
+        if s.get("show_acceptance"):
+            bank_html = f'<div><p class="label">Bank details</p>{kv_table(bank)}</div>'
+        else:  # no signature block beside it: two columns keep invoices and receipts on one page
+            half = (len(bank) + 1) // 2
+            bank_html = f'<div><p class="label">Bank details</p><div class="kv2">{kv_table(bank[:half])}{kv_table(bank[half:])}</div></div>'
     accept = ""
     if s.get("show_acceptance"):
         stamp = f'<div class="stamp">{e(s["accepted_text"])}</div>' if s.get("accepted_text") else ""
@@ -293,10 +306,11 @@ SCRIPT = ROOT / "scripts" / "print_pdf.mjs"
 
 
 def render_pdf(page_html: str) -> bytes:
-    """Print HTML to PDF with the local Edge engine through Playwright (Node)."""
+    """Print HTML to PDF with Chromium through Playwright (Node). Works on Windows (Edge) and Linux (Chromium)."""
     node = shutil.which("node")
-    if not node or not SCRIPT.exists() or not (ROOT / "frontend" / "node_modules" / "playwright").exists():
-        raise HTTPException(503, "The local PDF renderer (Node, Playwright and Edge) is not available")
+    installed = any((ROOT / d / "node_modules").exists() for d in ("tools/pdf", "frontend"))
+    if not node or not SCRIPT.exists() or not installed:
+        raise HTTPException(503, "The PDF renderer is not available (needs Node and Playwright with a Chromium browser)")
     with _slots, tempfile.TemporaryDirectory(prefix="masara-pdf-") as tmp:
         src, out = Path(tmp) / "doc.html", Path(tmp) / "doc.pdf"
         src.write_text(page_html, encoding="utf-8")
