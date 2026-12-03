@@ -20,6 +20,12 @@ const CrmWorkspace = lazy(() =>
 const ProjectsWorkspace = lazy(() =>
   import("./projects/ProjectsWorkspace").then((m) => ({ default: m.ProjectsWorkspace })),
 );
+const FinanceWorkspace = lazy(() =>
+  import("./finance/FinanceWorkspace").then((m) => ({ default: m.FinanceWorkspace })),
+);
+const Subscriptions = lazy(() =>
+  import("./subscriptions/Subscriptions").then((m) => ({ default: m.Subscriptions })),
+);
 const MyWorkspace = lazy(() =>
   import("./workspace/MyWorkspace").then((m) => ({ default: m.MyWorkspace })),
 );
@@ -37,6 +43,10 @@ function Page() {
       <CrmWorkspace />
     ) : n.key === "projects" ? (
       <ProjectsWorkspace />
+    ) : n.key === "accounts" ? (
+      <FinanceWorkspace />
+    ) : n.key === "subscriptions" ? (
+      <Subscriptions />
     ) : n.key === "workspace" ? (
       <MyWorkspace />
     ) : n.key === "reports" ? (

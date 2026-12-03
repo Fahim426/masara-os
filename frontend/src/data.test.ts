@@ -31,8 +31,10 @@ describe("navigation model", () => {
   it("handles no matches", () => expect(destinations("mango")).toEqual([]));
   it("labels unimplemented modules as planned", () => {
     const live = nav.filter((n) => n.status === "live").map((n) => n.key);
-    expect(live).toEqual(["dashboard", "crm", "projects", "workspace"]);
-    expect(nav.find((n) => n.key === "accounts")?.status).toBe("planned");
+    expect(live).toEqual(["dashboard", "crm", "projects", "workspace", "accounts", "subscriptions"]);
+    expect(nav.find((n) => n.key === "invoices")?.status).toBe("planned");
+    expect(destinations("reconcil").map((d) => d.key)).toEqual([]);
+    expect(destinations("expense requests").map((d) => d.key)).toEqual(["accounts"]);
   });
   it("resolves the current module from the path", () => {
     expect(currentNav("/admin/crm").key).toBe("crm");

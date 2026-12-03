@@ -78,3 +78,7 @@ For a credit against an advance, debit the residual advance liability first and 
 | Aging and taxes | Age original positive residuals by due date at cutoff (current, 1–30, 31–60, 61–90, 91+ days). Expose unapplied cash/credits separately. VAT summaries use frozen tax treatments and tax points with a bridge to GL where dates differ. |
 
 Finance approval must establish cutover, opening items, applicable tax points, recognition evidence, partial input recovery, rounding and reporting classifications before using live books.
+
+## Implemented in Phase 4
+
+The local implementation, its posting catalogue, controls and worked AED reconciliations are recorded in the [Phase 4 report](PHASE_4_COMPLETION.md). Differences from the full design above: VAT accounts are seeded but inactive until a VAT policy is approved; quotations, invoices, credit notes and customer payments are Phase 5 and will post through the same gateway; year-end earnings are computed in reports rather than journaled; the fiscal year is assumed to be January–December pending finance sign-off.

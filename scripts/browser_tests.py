@@ -10,8 +10,12 @@ from ready import wait_for
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 os.environ["MASARA_ENV"] = "test"
-from backend.config import LOCAL, engine
+from backend.config import LOCAL, db_url, engine
 from backend.schema import limits
+from sqlalchemy import create_engine
+
+sys.path.insert(0, str(ROOT / "tests"))
+from ledger_reset import wipe
 
 
 def main():
@@ -20,6 +24,12 @@ def main():
             raise RuntimeError("Test port 8444 already in use")
     with engine.begin() as db:
         db.execute(limits.delete())
+    # Accounting walkthroughs start from empty test books (the test schema only).
+    admin = create_engine(db_url(True))
+    try:
+        wipe(admin)
+    finally:
+        admin.dispose()
     with (LOCAL / "test-api.log").open("w") as log:
         server = subprocess.Popen(
             [sys.executable, "scripts/serve.py"],

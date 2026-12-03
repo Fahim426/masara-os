@@ -142,7 +142,11 @@ def test_workflow_and_metrics(workspace):
     ) == Decimal("1250.80")
     assert current["my_upcoming"] == before["my_upcoming"] + 1
     assert c.get(PREFIX + "/dashboard").json()["crm"]["active"] == before["active"] + 1
-    invoice_check = c.post(PREFIX + "/journals/1/post", headers=h)
+    invoice_check = c.post(
+        PREFIX + "/finance/transactions/journal",
+        json={"date": "2026-11-01", "description": "Authority probe", "lines": [{"account_id": 999999, "side": "debit", "amount": "1.00"}, {"account_id": 999998, "side": "credit", "amount": "1.00"}]},
+        headers={**h, "Idempotency-Key": str(uuid4())},
+    )
     assert invoice_check.status_code == 403
     key = str(uuid4())
     won = w(p + "/convert", {"version": 2}, key=key)

@@ -1194,8 +1194,28 @@ function ProjectProfile({
                 </label>
               )}
             </Card>
-            <Card title="Profitability preparation" badge={<Badge kind="planned">Revenue later</Badge>}>
+            <Card
+              title="Profitability"
+              badge={<Badge kind="live">Live</Badge>}
+              action={
+                <Link href={"/admin/accounts?view=reports&report=project-profitability"} className="textlink">
+                  Report
+                </Link>
+              }
+            >
               <dl className="facts">
+                <div>
+                  <dt>Posted revenue</dt>
+                  <dd>AED {amount(p.profitability?.revenue ?? "0")}</dd>
+                </div>
+                <div>
+                  <dt>Posted costs</dt>
+                  <dd>AED {amount(p.profitability?.costs ?? "0")}</dd>
+                </div>
+                <div>
+                  <dt>Margin</dt>
+                  <dd>AED {amount(p.profitability?.margin ?? "0")}</dd>
+                </div>
                 <div>
                   <dt>Planned budget</dt>
                   <dd>{p.budget === null ? "Not set" : "AED " + amount(p.budget)}</dd>

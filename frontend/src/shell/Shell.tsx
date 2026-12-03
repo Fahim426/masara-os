@@ -66,6 +66,9 @@ import { Link, navigate, useLocation } from "./router";
 import { Menu } from "./Menu";
 import { Sessions } from "../Sessions";
 import { call, projectLink, type Delivery } from "../projects/api";
+import { aed, eventLink, fin, requestLink, type Renewal } from "../finance/api";
+
+export type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number };
 
 export const icons: Record<string, LucideIcon> = {
   dashboard: House,
@@ -88,6 +91,8 @@ interface ShellState {
   crm?: Summary;
   /** Live project figures for the signed-in founder (undefined while loading or when not permitted). */
   delivery?: Delivery;
+  /** Renewal notices and expense-request counts for the bell. */
+  finance?: FinanceAlerts;
   refreshCrm: () => void;
   openSessions: () => void;
 }
@@ -113,6 +118,8 @@ export const createActions: {
   icon: LucideIcon;
   href?: string;
   planned?: string;
+  /** Shown only to the designated finance founder. */
+  seat?: boolean;
 }[] = [
   { label: "New lead", icon: UserPlus, href: "/admin/crm?create=lead" },
   { label: "New client", icon: Building2, href: "/admin/crm?create=client" },
@@ -134,7 +141,8 @@ export const createActions: {
   { label: "New quotation", icon: FileText, planned: "Quotations increment" },
   { label: "New project", icon: FolderKanban, href: "/admin/projects?create=project" },
   { label: "New task", icon: ListPlus, href: "/admin/projects?create=task" },
-  { label: "Submit expense", icon: Receipt, planned: "Phase 5" },
+  { label: "Submit expense", icon: Receipt, href: "/admin/accounts?create=request" },
+  { label: "Record transaction", icon: Landmark, href: "/admin/accounts?create=expense", seat: true },
 ];
 
 function Sidebar({
@@ -346,10 +354,19 @@ function Palette({ close, user }: { close: () => void; user: User }) {
       Promise.all([
         request<{ items: Row[] }>("search?q=" + term, user),
         call<{ items: Row[] }>("/search?q=" + term, user).catch(() => ({ items: [] as Row[] })),
+        user.canReadFinance
+          ? fin<{ events: Row[]; subscriptions: Row[]; requests: Row[] }>("/search?q=" + term, user).catch(() => undefined)
+          : Promise.resolve(undefined),
       ])
-        .then(([crmHits, work]) => {
+        .then(([crmHits, work, money]) => {
           if (!live) return;
-          setRecords([...crmHits.items, ...work.items]);
+          setRecords([
+            ...crmHits.items,
+            ...work.items,
+            ...(money?.events || []).map((r) => ({ ...r, kind: "finance-event", name: text(r, "number") + " · " + text(r, "description"), hint: "AED " + aed(text(r, "amount")) })),
+            ...(money?.requests || []).map((r) => ({ ...r, kind: "finance-request", name: text(r, "title"), hint: "AED " + aed(text(r, "amount")) })),
+            ...(money?.subscriptions || []).map((r) => ({ ...r, kind: "subscription", name: text(r, "name"), hint: "Renews " + dubaiDate(text(r, "renewal_date")) })),
+          ]);
           setState("idle");
         })
         .catch(() => live && setState("error"));
@@ -384,7 +401,13 @@ function Palette({ close, user }: { close: () => void; user: User }) {
         href:
           kind === "project"
             ? projectLink(r.id)
-            : kind === "task"
+            : kind === "finance-event"
+              ? eventLink(r.id)
+              : kind === "finance-request"
+                ? requestLink(r.id)
+                : kind === "subscription"
+                  ? "/admin/subscriptions"
+                  : kind === "task"
               ? projectLink(Number(r.project_id), "tasks") + "&task=" + r.id
               : recordLink(kind, r.id),
         hint:
@@ -392,7 +415,13 @@ function Palette({ close, user }: { close: () => void; user: User }) {
             ? "Lead"
             : kind === "client"
               ? "Client"
-              : (kind === "project" ? "Project · " : "Task · ") + text(r, "hint"),
+              : kind === "finance-event"
+                ? "Transaction · " + text(r, "hint")
+                : kind === "finance-request"
+                  ? "Expense request · " + text(r, "hint")
+                  : kind === "subscription"
+                    ? "Subscription · " + text(r, "hint")
+                    : (kind === "project" ? "Project · " : "Task · ") + text(r, "hint"),
       };
     }),
   ];
@@ -411,7 +440,7 @@ function Palette({ close, user }: { close: () => void; user: User }) {
           aria-controls="palette-results"
           aria-activedescendant={results[cursor] ? "pr-" + cursor : undefined}
           aria-label="Search workspace"
-          placeholder="Search modules, leads, clients, projects or tasks…"
+          placeholder="Search modules, clients, projects, tasks or finance…"
           value={q}
           onChange={(e) => {
             setQ(e.target.value);
@@ -456,23 +485,70 @@ function Palette({ close, user }: { close: () => void; user: User }) {
             ? "Search is unavailable. Retry in a moment."
             : !results.length
               ? "No matching modules or records."
-              : "↑ ↓ to move · Enter to open · searches leads, clients, projects and tasks"}
+              : "↑ ↓ to move · Enter to open · searches leads, clients, projects, tasks and finance"}
       </p>
     </div>
   );
 }
 
-function Notifications({ crm, delivery }: { crm?: Summary; delivery?: Delivery }) {
+function Notifications({ crm, delivery, finance }: { crm?: Summary; delivery?: Delivery; finance?: FinanceAlerts }) {
   const items = crm?.reminders || [];
   const work = delivery?.reminders || [];
   const today = dubaiToday();
   return (
     <div className="notices">
       <p className="muted">
-        Overdue items, CRM follow-ups and milestones due within seven days, and
-        your tasks due within two days. Reminders are internal and never sent
-        outside MASARA OS.
+        Overdue items, CRM follow-ups and milestones due within seven days, your
+        tasks due within two days, renewals at 30, 15, 7 and 1 day, and expense
+        requests needing action. Reminders are internal and never sent outside
+        MASARA OS.
       </p>
+      {finance && (finance.renewals.length > 0 || finance.approvals > 0 || finance.returned > 0) && (
+        <>
+          <h3 className="sub-head">Finance</h3>
+          <ul aria-label="Finance reminders">
+            {finance.approvals > 0 && (
+              <li>
+                <Link href="/admin/accounts?view=requests&status=submitted">
+                  <span className="dot" aria-hidden />
+                  <span>
+                    <b>{finance.approvals} expense request(s) awaiting your decision</b>
+                    <small>Finance approvals</small>
+                  </span>
+                </Link>
+              </li>
+            )}
+            {finance.returned > 0 && (
+              <li>
+                <Link href="/admin/accounts?view=requests&status=returned">
+                  <span className="dot late" aria-hidden />
+                  <span>
+                    <b>{finance.returned} of your requests returned for changes</b>
+                    <small>Expense requests</small>
+                  </span>
+                </Link>
+              </li>
+            )}
+            {finance.renewals.map((r) => (
+              <li key={"renewal" + r.id}>
+                <Link href="/admin/subscriptions">
+                  <span className={"dot " + (r.days_left <= 7 ? "late" : "")} aria-hidden />
+                  <span>
+                    <b>{r.name} renews</b>
+                    <small>
+                      Subscription · est. AED {aed(r.amount)} · {r.stage}
+                    </small>
+                  </span>
+                  <small className={r.days_left <= 7 ? "late-text" : ""}>
+                    {r.days_left < 0 ? "Expired · " : r.days_left === 0 ? "Today · " : r.days_left + " d · "}
+                    {dubaiDate(r.renewal_date)}
+                  </small>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {work.length > 0 && (
         <>
           <h3 className="sub-head">Tasks and milestones</h3>
@@ -546,10 +622,6 @@ function Notifications({ crm, delivery }: { crm?: Summary; delivery?: Delivery }
       <Link href="/admin/crm?view=followups" className="textlink">
         All follow-ups <ArrowRight size={14} />
       </Link>
-      <p className="muted small">
-        Subscription renewal reminders arrive with the Subscriptions &amp;
-        Renewals module.
-      </p>
     </div>
   );
 }
@@ -588,6 +660,7 @@ export function Shell({
   );
   const [crm, setCrm] = useState<Summary>();
   const [delivery, setDelivery] = useState<Delivery>();
+  const [finance, setFinance] = useState<FinanceAlerts>();
   const [tick, setTick] = useState(0);
   const refreshCrm = useCallback(() => setTick((n) => n + 1), []);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -604,6 +677,10 @@ export function Shell({
     call<Delivery>("/overview", user)
       .then((d) => live && setDelivery(d))
       .catch(() => undefined);
+    if (user.canReadFinance)
+      fin<FinanceAlerts>("/alerts", user)
+        .then((f) => live && setFinance(f))
+        .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -624,7 +701,10 @@ export function Shell({
   }, [path]);
   const { module, record } = crumbs(path);
   const alerts =
-    (crm?.my_overdue || 0) + (crm?.my_upcoming || 0) + (delivery?.reminders.length || 0);
+    (crm?.my_overdue || 0) +
+    (crm?.my_upcoming || 0) +
+    (delivery?.reminders.length || 0) +
+    (finance ? finance.renewals.length + finance.approvals + finance.returned : 0);
   const toggle = () => {
     localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");
     setExpanded(!expanded);
@@ -635,6 +715,7 @@ export function Shell({
     setDark,
     crm,
     delivery,
+    finance,
     refreshCrm,
     openSessions: () => setModal("sessions"),
   };
@@ -736,7 +817,7 @@ export function Shell({
               }
             >
               {(done) =>
-                createActions.map((a) =>
+                createActions.filter((a) => !a.seat || user.canWriteFinance).map((a) =>
                   a.href ? (
                     <Link role="menuitem" key={a.label} href={createHref(a.href)} onClick={done}>
                       <a.icon size={16} aria-hidden /> {a.label}
@@ -788,7 +869,7 @@ export function Shell({
               {modal === "search" && (
                 <Palette user={user} close={() => setModal("")} />
               )}
-              {modal === "alerts" && <Notifications crm={crm} delivery={delivery} />}
+              {modal === "alerts" && <Notifications crm={crm} delivery={delivery} finance={finance} />}
               {modal === "sessions" && <Sessions csrf={user.csrf} />}
             </Dialog.Content>
           </Dialog.Portal>

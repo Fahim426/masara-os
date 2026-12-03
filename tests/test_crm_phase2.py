@@ -81,7 +81,7 @@ def test_metrics_match_records(workspace):  # noqa: F811
     assert any(r["name"] == "Budget withdrawn" for r in final["lost_reasons"])
     # Estimated pipeline is never reported as revenue on the dashboard.
     dash = c.get(PREFIX + "/dashboard?days=7").json()
-    assert dash["demo"] is True and dash["revenue"] != final["pipeline_value"]
+    assert dash["demo"] is False and dash["revenue"] != final["pipeline_value"]
     assert dash["crm"]["pipeline_value"] == final["pipeline_value"]
     # Stage history is structured and ordered.
     timeline = c.get(C + f"leads/{ids[1]}").json()["timeline"]
@@ -188,7 +188,8 @@ def test_crm_writes_grant_no_finance_authority(workspace, accounts):  # noqa: F8
     c, w, h = workspace
     me = c.get(PREFIX + "/me").json()
     assert me["admin"] and not me["canWriteFinance"]
-    assert c.post(PREFIX + "/journals/1/post", headers=h).status_code == 403
+    probe = {"date": "2026-11-01", "description": "Authority probe", "lines": [{"account_id": 999999, "side": "debit", "amount": "1.00"}, {"account_id": 999998, "side": "credit", "amount": "1.00"}]}
+    assert c.post(PREFIX + "/finance/transactions/journal", json=probe, headers=h).status_code == 403
 
 
 def test_file_download_requires_session(workspace, client):  # noqa: F811

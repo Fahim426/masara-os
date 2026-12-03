@@ -45,6 +45,7 @@ from .crm import (
 from .schema import users
 from .security import record
 from . import projects_models as pm
+from .ledger import project_summary
 
 router = APIRouter(prefix=PREFIX + "/projects")
 ACTIVE = pm.OPEN_STATUSES
@@ -424,9 +425,9 @@ def project_detail(i: int, ctx=Depends(access)):
         "estimated_hours": p["estimated_hours"],
         "logged_hours": p["hours_logged"],
         "effort_used": round(p["hours_logged"] * 100 / est) if est else None,
-        "revenue": None,
-        "costs": None,
-        "note": "Planned budget only. Invoiced revenue and costs join after the Finance phases.",
+        # Phase 4: posted income and costs tagged to this project. Budget stays a plan.
+        **project_summary(db, i),
+        "note": "Revenue and costs are posted ledger amounts tagged to this project. The budget is a plan, never revenue or expense.",
     }
     p["time_by_member"] = [
         {"user_id": uid, "name": who.get(uid, ""), "hours": round(int(m) / 60, 2)}
@@ -1180,9 +1181,16 @@ def weekly(db, start: date):
                 "user_id": uid,
                 "name": name,
                 "completed": tcount(done_in, tasks.c.assignee_id == uid),
-                "completed_titles": [
-                    r["title"] for r in task_rows(db, *live, done_in, tasks.c.assignee_id == uid, limit=20)
-                ],
+                # Newest completions first, so a busy week never hides the latest work.
+                "completed_titles": list(
+                    db.scalars(
+                        select(tasks.c.title)
+                        .select_from(tasks.join(projects, projects.c.id == tasks.c.project_id))
+                        .where(*live, done_in, tasks.c.assignee_id == uid)
+                        .order_by(tasks.c.completed_at.desc(), tasks.c.id.desc())
+                        .limit(20)
+                    )
+                ),
                 "open": tcount(tasks.c.status != CLOSED_TASK, tasks.c.assignee_id == uid),
                 "overdue": tcount(tasks.c.status != CLOSED_TASK, tasks.c.assignee_id == uid, tasks.c.due < t),
                 "hours": round(mins(time_entries.c.user_id == uid) / 60, 2),

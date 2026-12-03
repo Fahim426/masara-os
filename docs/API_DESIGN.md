@@ -106,7 +106,7 @@ Paths below use `/api/erp/v1/crm/`. All four local founders have company-wide CR
 | `duplicates` | Possible duplicate leads (blocking unless a reason is given) and existing clients with matching name, email or phone (informational) |
 | `activity`, `activity.csv`, `clients.csv` | Paged company activity with actor and record names, and formula-protected exports of the activity record and client directory |
 
-`/api/erp/v1/dashboard?days=` returns the same CRM overview, live `delivery` figures (Phase 3) and the labelled demonstration finance snapshot. Follow-up lists include the linked lead/client and owner names. Stage-change events store `{from, to, reason}`.
+`/api/erp/v1/dashboard?days=` returns the same CRM overview, live `delivery` figures (Phase 3) and, since Phase 4, live finance figures from posted journals (`finance`, plus `revenue`, `expenses`, `profit`, `outstanding` and `trend` for the current month; `demo` is false). Follow-up lists include the linked lead/client and owner names. Stage-change events store `{from, to, reason}`.
 
 Collections accept `page` and `size` (maximum 100). The lead list and export share filters. CRM writes and their audit events commit together. The lock serializes sales commands for this four-founder local workload.
 
@@ -127,3 +127,22 @@ Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-o
 | `/reports/weekly?start`, `/reports/weekly.csv` | Per-founder and per-project figures for a Monday-to-Sunday week, and its export |
 
 CRM meetings accept an optional `project_id` for internal meetings. Planned budgets are returned as planning data only and never contribute to revenue, expense or profit figures.
+
+## Implemented local finance contract (Phase 4)
+
+Paths below use `/api/erp/v1/finance`. Every route needs a founder session. Writes also need the exact origin, CSRF and, for creates and commands, a UUID `Idempotency-Key`. Edits carry a `version`. Amounts are decimal strings with at most two places. Posting, approving, recording, reversing, reconciling, closing periods and editing the chart, categories or subscriptions need the finance seat (HTTP 403 otherwise). Other founders read everything and may create, edit, submit and withdraw their own expense requests and request renewal payments.
+
+| Resource | Operations |
+|---|---|
+| `/accounts`, `/categories`, `/counterparties`, `/periods` | Chart with balances (create; edit names and activation; classification freezes after the first posting), expense categories, customers, suppliers and claimants, monthly periods |
+| `/transactions/{income\|expense\|receipt\|payment\|transfer\|journal\|opening\|advance-recognition}` | Post one business event (201 with `id` and `number`) |
+| `/events`, `/events.csv`, `/events/{id}`, `/events/{id}/reverse`, `/events/{id}/files` | List and filter, export, detail (lines, allocations, prepaid schedule, files), reverse with a dated reason, attach evidence |
+| `/open-items?control=`, `/settlements`, `/settlements/{id}/reverse`, `/advances`, `/prepaid`, `/prepaid/{id}/recognize` | Open receivables and payables, allocate and release, unearned advances, prepaid schedules and monthly recognition |
+| `/requests`, `/requests/{id}`, `/requests/{id}/{submit\|withdraw\|approve\|reject\|return\|record}`, `/requests/{id}/files` | Expense request workflow and receipts |
+| `/statements`, `/statements/{id}`, `/statements/{id}/matches`, `/matches/{id}/release`, `/statements/{id}/finalize` | Bank statement import and reconciliation |
+| `/periods/{id}/close` | Close the earliest open month after checks |
+| `/reports/{kind}`, `/reports/{kind}.csv` | `trial-balance`, `profit-and-loss`, `balance-sheet`, `cash-flow`, `general-ledger`, `aging-receivables`, `aging-payables`, `expense-breakdown`, `project-profitability` |
+| `/subscriptions`, `/subscriptions/{id}`, `/subscriptions/{id}/renew`, `/subscriptions/{id}/request-payment`, `/subscriptions.csv` | Register, estimates and 30/15/7/1-day reminders; renewing only advances the date |
+| `/overview`, `/alerts`, `/search?q`, `/files/{id}` | Finance overview, bell items, search, private file download |
+
+Errors: 422 for invalid input or an unbalanced journal, 409 for a closed period, duplicate reference, stale version or blocked reversal. Phase 5 documents will post through the same gateway using the reserved `finance_events.source_type` / `source_id` key.

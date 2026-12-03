@@ -171,6 +171,10 @@ def setup(config=None):
                         "GRANT ALL ON " + schema + ".* TO %s@'localhost'", (user,)
                     )
             isolated = dict(os.environ, MASARA_ENV=env)
+            # Phase 4 installs immutability triggers. With binary logging on, MySQL
+            # requires this flag before a non-SUPER migration account can create them.
+            # It applies only to this dedicated workspace instance and resets on restart.
+            c.execute("SET GLOBAL log_bin_trust_function_creators = 1")
             cmd([sys.executable, "-m", "alembic", "upgrade", "head"], env=isolated)
             for table, priv in {
                 "users": "SELECT",
@@ -206,15 +210,39 @@ def setup(config=None):
                 "task_comments": "SELECT,INSERT",
                 "project_events": "SELECT,INSERT",
                 "project_files": "SELECT,INSERT",
+                # Phase 4 finance. Journals are written only by post_entry; posted
+                # events, settlements, bank lines and files are append-only.
+                "finance_lock": "SELECT,UPDATE",
+                "number_series": "SELECT,UPDATE",
+                "accounts": "SELECT,INSERT,UPDATE",
+                "periods": "SELECT,INSERT",
+                "counterparties": "SELECT,INSERT,UPDATE",
+                "expense_categories": "SELECT,INSERT,UPDATE",
+                "subscriptions": "SELECT,INSERT,UPDATE",
+                "renewal_reminders": "SELECT,INSERT",
+                "expense_requests": "SELECT,INSERT,UPDATE",
+                "request_events": "SELECT,INSERT",
+                "finance_events": "SELECT,INSERT",
+                "posting_lines": "SELECT,INSERT",
+                "journal_entries": "SELECT",
+                "journal_lines": "SELECT",
+                "settlements": "SELECT,INSERT",
+                "prepaid_schedules": "SELECT,INSERT",
+                "bank_statements": "SELECT,INSERT,UPDATE",
+                "bank_lines": "SELECT,INSERT",
+                "recon_matches": "SELECT,INSERT,UPDATE",
+                "recon_members": "SELECT,INSERT,UPDATE",
+                "finance_files": "SELECT,INSERT",
             }.items():
                 c.execute(
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",
                     ("runtime_" + env,),
                 )
-            c.execute(
-                f"GRANT EXECUTE ON PROCEDURE {schema}.redeem_reset TO %s@'localhost'",
-                ("runtime_" + env,),
-            )
+            for routine in ("redeem_reset", "post_entry", "close_period"):
+                c.execute(
+                    f"GRANT EXECUTE ON PROCEDURE {schema}.{routine} TO %s@'localhost'",
+                    ("runtime_" + env,),
+                )
             cmd([sys.executable, "-m", "backend.seed"], env=isolated)
             cmd([sys.executable, "-m", "backend.crm_seed"], env=isolated)
 

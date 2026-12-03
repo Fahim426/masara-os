@@ -1,3 +1,4 @@
+from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine, inspect, select, update, text
 from sqlalchemy.exc import DBAPIError
@@ -18,15 +19,19 @@ def test_founder_authority(client, accounts, index, admin_db):
     me = client.get(P + "/me").json()
     assert me["canReadFinance"] and me["canWriteFinance"] == (index == 0)
     assert me["admin"] == (index == 1)
+    # Phase 4: a real posting command. The seat reaches validation (unknown
+    # accounts, nothing written); every other founder is refused before it.
     result = client.post(
-        P + "/journals/demo/post",
-        headers={"origin": ORIGIN, "x-csrf-token": me["csrf"]},
+        P + "/finance/transactions/journal",
+        json={"date": "2026-11-01", "description": "Authority probe", "lines": [{"account_id": 999999, "side": "debit", "amount": "1.00"}, {"account_id": 999998, "side": "credit", "amount": "1.00"}]},
+        headers={"origin": ORIGIN, "x-csrf-token": me["csrf"], "Idempotency-Key": str(uuid4())},
     )
-    assert result.status_code == (501 if index == 0 else 403)
-    with admin_db.connect() as c:
-        assert c.scalar(
-            select(audit.c.action).order_by(audit.c.id.desc()).limit(1)
-        ) == ("finance.unavailable" if index == 0 else "finance.write.denied")
+    assert result.status_code == (422 if index == 0 else 403)
+    if index:
+        with admin_db.connect() as c:
+            assert c.scalar(
+                select(audit.c.action).order_by(audit.c.id.desc()).limit(1)
+            ) == "finance.write.denied"
 
 
 def test_cookie_and_revocation(client, accounts, admin_db):
@@ -102,14 +107,14 @@ def test_cannot_assign_identity(client, accounts):
         assert client.post(P + url).status_code == 404
 
 
-def test_demo_reconciles(client, accounts):
+def test_dashboard_figures_are_live(client, accounts):
     sign_in(client, accounts[2])
     d = client.get(P + "/dashboard").json()
     assert (
-        d["demo"]
-        and d["profit"] == "27200.00"
+        d["demo"] is False
         and d["leads"] == d["crm"]["active"]
         and d["trend"][-1]["revenue"] == d["revenue"]
+        and d["outstanding"] == d["finance"]["receivables"]
     )
 
 
@@ -126,8 +131,13 @@ def test_migration(admin_db):
 
     command.upgrade(Config("alembic.ini"), "head")
     with admin_db.connect() as c:
-        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0005"
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == "0006"
         assert {
+            "accounts",
+            "journal_entries",
+            "journal_lines",
+            "periods",
+            "subscriptions",
             "users",
             "finance_seat",
             "sessions",

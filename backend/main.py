@@ -1,6 +1,7 @@
 import secrets
 from pathlib import Path
 from fastapi import FastAPI, APIRouter, Depends, Request, Response, HTTPException
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -21,9 +22,9 @@ from .security import (
     dummy,
     hasher,
 )
-from .dashboard import snapshot
 from .crm import router as crm_router, overview as crm_overview
 from .projects import router as projects_router, overview as projects_overview
+from .finance import router as finance_router, overview as finance_overview
 
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1"])
@@ -187,38 +188,36 @@ def dashboard(request: Request, days: int = 30, db=Depends(database)):
         record(db, "finance.read.denied", user["id"])
         db.commit()
         raise HTTPException(403, "Founder access required")
-    data = snapshot(db)
+    # Phase 4: figures come from posted journals; the demonstration snapshot is retired.
+    fin = finance_overview(db, user)
     crm = crm_overview(db, user["id"], days)
     delivery = projects_overview(db, user["id"]) if user["founder"] else None
-    data.update(
+    data = dict(
+        demo=False,
+        period=fin["period"],
+        revenue=fin["revenue"],
+        expenses=fin["expenses"],
+        profit=fin["profit"],
+        outstanding=fin["receivables"],
+        trend=[
+            {"month": t["month"], "revenue": t["revenue"], "expenses": t["expenses"]}
+            for t in fin["trend"]
+        ],
+        finance=fin,
         crm=crm,
         leads=crm["active"],
         pipeline=crm["pipeline"],
         activity=crm["activity"],
-        # Phase 3: live project figures replace the former demonstration rows.
         delivery=delivery,
     )
     db.commit()
-    return data
-
-
-@api.post("/journals/{journal_id}/post")
-def post_journal(journal_id: str, request: Request, db=Depends(database)):
-    user = identity(db, request, True)
-    record(
-        db,
-        "finance.unavailable" if user["canWriteFinance"] else "finance.write.denied",
-        user["id"],
-    )
-    db.commit()
-    if not user["canWriteFinance"]:
-        raise HTTPException(403, "Finance designation required")
-    raise HTTPException(501, "Posting is unavailable in Phase 1")
+    return jsonable_encoder(data)
 
 
 app.include_router(api)
 app.include_router(crm_router)
 app.include_router(projects_router)
+app.include_router(finance_router)
 dist = ROOT / "frontend" / "dist"
 for folder in ("assets", "brand"):
     app.mount("/admin/" + folder, StaticFiles(directory=dist / folder, check_dir=False))

@@ -26,18 +26,6 @@ const plans: Record<string, string[]> = {
     "Receipts, partial settlement, credit notes and refunds",
     "Overdue tracking that reconciles to receivables",
   ],
-  accounts: [
-    "AED double-entry ledger with a protected posting gateway",
-    "Expense requests submitted by founders and approved by the finance founder",
-    "Bank reconciliation kept separate from revenue recognition",
-    "Period close, trial balance, P&L, balance sheet and cash flow",
-  ],
-  subscriptions: [
-    "Trade licence, hosting, domain and software subscriptions",
-    "AI API usage with budgets, monthly and annual billing cycles",
-    "Renewal dates, auto-renew status, receipts and internal reminders",
-    "Estimated recurring costs kept separate from confirmed, finance-approved transactions; a scheduled renewal never posts an expense automatically",
-  ],
   documents: [
     "Private files authorised through their parent record",
     "Quotation, invoice and receipt PDFs with immutable originals",
@@ -88,6 +76,22 @@ export function Reports() {
     ["Tasks (CSV)", "/api/erp/v1/projects/tasks.csv?state=all", "Every live task with project, assignee, status, priority and deadline"],
     ["Weekly work report (CSV)", "/api/erp/v1/projects/reports/weekly.csv", "This week per founder: completed, open, overdue, hours, updates and blockers"],
   ];
+  const month = new Date().toISOString().slice(0, 8) + "01";
+  const day = new Date().toISOString().slice(0, 10);
+  const range = "start=" + month + "&end=" + day;
+  const f = "/api/erp/v1/finance/";
+  const financeExports = [
+    ["Profit and loss (CSV)", f + "reports/profit-and-loss.csv?" + range, "Month to date: income, direct costs, operating expenses and net profit"],
+    ["Balance sheet (CSV)", f + "reports/balance-sheet.csv?as_of=" + day, "Assets, liabilities and equity as of today, with computed earnings"],
+    ["Cash flow (CSV)", f + "reports/cash-flow.csv?" + range, "Direct method: operating, investing and financing, excluding internal transfers"],
+    ["Trial balance (CSV)", f + "reports/trial-balance.csv?" + range, "Opening, movement and closing debit and credit per account"],
+    ["Receivables aging (CSV)", f + "reports/aging-receivables.csv?as_of=" + day, "Open customer items by due-date bucket"],
+    ["Payables aging (CSV)", f + "reports/aging-payables.csv?as_of=" + day, "Open supplier items by due-date bucket"],
+    ["Expense breakdown (CSV)", f + "reports/expense-breakdown.csv?" + range, "Posted expenses by category, month to date"],
+    ["Project profitability (CSV)", f + "reports/project-profitability.csv?" + range, "Posted income and costs per project; budgets are excluded"],
+    ["Transactions (CSV)", f + "events.csv", "Every posted transaction, including reversals"],
+    ["Subscriptions (CSV)", f + "subscriptions.csv", "Subscriptions with estimated costs, renewal dates and recorded payments"],
+  ];
   const list = (rows: string[][]) => (
     <ul className="export-list">
       {rows.map(([label, href, note]) => (
@@ -108,7 +112,7 @@ export function Reports() {
       <div className="page-head">
         <div>
           <h1>Reports &amp; Analytics</h1>
-          <p>CRM and delivery exports are available now. Financial reports follow their modules.</p>
+          <p>CRM, delivery and financial exports. Choose other dates and the general ledger in Finance → Reports.</p>
         </div>
       </div>
       <div className="dash-row">
@@ -127,6 +131,18 @@ export function Reports() {
           {list(deliveryExports)}
         </Card>
       </div>
+      <Card
+        title="Financial reports"
+        sub="From posted journals · AED · open periods are provisional"
+        badge={<Badge kind="live">Live</Badge>}
+        action={
+          <Link href="/admin/accounts?view=reports" className="textlink">
+            Finance reports <ArrowRight size={14} />
+          </Link>
+        }
+      >
+        {list(financeExports)}
+      </Card>
       <p className="card-note">
         Exports apply your current permissions on the server, are recorded in the
         audit log and neutralise spreadsheet formulas. Planned budgets are
@@ -135,8 +151,7 @@ export function Reports() {
       <Card title="Planned report families" badge={<Badge kind="planned">Planned</Badge>}>
         <ul className="plan-list">
           <li>Sales conversion and lead performance by cohort, owner and source</li>
-          <li>Monthly finance pack, outstanding invoices and expense breakdown</li>
-          <li>Project profitability from posted income and costs, GL, trial balance, P&amp;L, balance sheet and cash flow</li>
+          <li>Outstanding invoices and quotation conversion (Phase 5)</li>
           <li>PDF and XLSX outputs sharing filters and totals with the screen</li>
         </ul>
       </Card>

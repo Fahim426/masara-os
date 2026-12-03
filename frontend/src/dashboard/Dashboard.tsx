@@ -12,7 +12,6 @@ import {
   FolderKanban,
   ShieldCheck,
   TriangleAlert,
-  Repeat,
   CircleCheck,
   Circle,
 } from "lucide-react";
@@ -185,8 +184,8 @@ export function Dashboard() {
           <div className="dash-row">
             <Card
               title="Financial performance"
-              sub={"Revenue vs expenses · AED · " + (d?.period || "") }
-              badge={<Badge kind="demo">Demo data</Badge>}
+              sub={"Revenue vs expenses · posted journals · AED · " + (d?.period || "")}
+              badge={<Badge kind="live">Live</Badge>}
               action={
                 <button
                   className="icon-btn"
@@ -203,10 +202,10 @@ export function Dashboard() {
                 <>
                   <dl className="mini-stats">
                     {[
-                      ["Revenue", d.revenue],
-                      ["Expenses", d.expenses],
-                      ["Net profit", d.profit],
-                      ["Outstanding", d.outstanding],
+                      ["Revenue · month", d.revenue],
+                      ["Expenses · month", d.expenses],
+                      ["Net profit · month", d.profit],
+                      ["Receivables", d.outstanding],
                     ].map(([k, v]) => (
                       <div key={k}>
                         <dt>{k}</dt>
@@ -217,7 +216,7 @@ export function Dashboard() {
                   {table ? (
                     <table className="data">
                       <caption className="sr-only">
-                        Demonstration revenue and expenses by month, AED
+                        Posted revenue and expenses by month, AED
                       </caption>
                       <thead>
                         <tr>
@@ -240,7 +239,13 @@ export function Dashboard() {
                     <div
                       className="chart"
                       role="img"
-                      aria-label="Demonstration revenue and expenses, January to June 2026, AED"
+                      aria-label={
+                        "Posted revenue and expenses by month, " +
+                        (d.trend[0]?.month || "") +
+                        " to " +
+                        (d.trend[d.trend.length - 1]?.month || "") +
+                        ", AED"
+                      }
                     >
                       <Suspense fallback={<Skeleton className="chart" />}>
                         <FinanceChart data={d.trend} />
@@ -248,9 +253,14 @@ export function Dashboard() {
                     </div>
                   )}
                   <p className="card-note">
-                    Synthetic figures. Real revenue, expenses and a revenue
-                    breakdown by category appear after the Finance phases post
-                    ledger records.
+                    {d.finance && !d.finance.has_postings
+                      ? "No transactions are posted yet, so every figure is zero. "
+                      : ""}
+                    From the general ledger: recognized revenue and posted
+                    expenses for the current month, Asia/Dubai.{" "}
+                    <Link href="/admin/accounts" className="textlink">
+                      Finance <ArrowRight size={14} />
+                    </Link>
                   </p>
                 </>
               )}
@@ -544,7 +554,12 @@ export function Dashboard() {
           <Card title="Quick actions">
             <div className="quick-grid">
               {createActions
-                .filter((a) => a.label !== "New enquiry" && a.label !== "New task")
+                .filter(
+                  (a) =>
+                    a.label !== "New enquiry" &&
+                    a.label !== "New task" &&
+                    (!a.seat || user.canWriteFinance),
+                )
                 .map((a) =>
                   a.href ? (
                     <Link key={a.label} href={a.href} className="quick">
@@ -568,19 +583,73 @@ export function Dashboard() {
           </Card>
           <Card
             title="Pending approvals"
-            badge={<Badge kind="planned">Planned</Badge>}
+            sub="Expense requests awaiting the finance founder"
+            badge={<Badge kind="live">Live</Badge>}
+            action={
+              <Link href="/admin/accounts?view=requests" className="textlink">
+                Requests <ArrowRight size={14} />
+              </Link>
+            }
           >
-            <div className="approval-empty">
-              <ShieldCheck size={22} aria-hidden />
-              <p>
-                No approval workflows are active yet. Expense requests arrive in
-                Phase 5 and only the designated finance founder can approve
-                them.
-                {user.canWriteFinance
-                  ? " You hold the finance designation."
-                  : " Your access to company finances is read-only."}
-              </p>
-            </div>
+            {!d ? (
+              <Skeleton className="list" />
+            ) : (
+              <div className="approval-empty">
+                <ShieldCheck size={22} aria-hidden />
+                <p>
+                  {d.finance && d.finance.pending_requests + d.finance.approved_unrecorded > 0 ? (
+                    <>
+                      <b>{d.finance.pending_requests}</b> awaiting a decision ·{" "}
+                      <b>{d.finance.approved_unrecorded}</b> approved to record.{" "}
+                      {user.canWriteFinance ? (
+                        <Link href="/admin/accounts?view=requests&status=submitted">Review now</Link>
+                      ) : (
+                        "Only the finance founder can approve them."
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      Nothing is waiting for finance.
+                      {user.canWriteFinance
+                        ? " You hold the finance designation."
+                        : " Your finance access is read-only; you can submit expense requests."}
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
+          </Card>
+          <Card
+            title="Renewals due"
+            sub="Next 30 days · estimates, not posted"
+            badge={<Badge kind="live">Live</Badge>}
+            action={
+              <Link href="/admin/subscriptions" className="textlink">
+                Subscriptions <ArrowRight size={14} />
+              </Link>
+            }
+          >
+            {!d ? (
+              <Skeleton className="list" />
+            ) : !d.finance?.renewals.length ? (
+              <p className="empty-inline">No renewals in the next 30 days.</p>
+            ) : (
+              <ul className="agenda">
+                {d.finance.renewals.slice(0, 5).map((r) => (
+                  <li key={r.id}>
+                    <span className={"date-chip" + (r.days_left <= 7 ? " late" : "")}>
+                      {r.days_left < 0 ? "Expired" : r.days_left + " d"}
+                    </span>
+                    <span>
+                      <b>{r.name}</b>
+                      <small>
+                        {dubaiDate(r.renewal_date)} · est. AED {amount(r.amount)}
+                      </small>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
           <Card
             title="Upcoming follow-ups"
@@ -613,10 +682,6 @@ export function Dashboard() {
                 })}
               </ul>
             )}
-            <p className="renewal-note">
-              <Repeat size={14} aria-hidden /> Renewals appear here once
-              Subscriptions &amp; Renewals is implemented.
-            </p>
           </Card>
           <Card
             title="Recent activity"

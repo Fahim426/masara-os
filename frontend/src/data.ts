@@ -1,5 +1,6 @@
 import type { Summary } from "./crm/model";
 import type { Delivery } from "./projects/api";
+import type { FinanceOverview } from "./finance/api";
 
 export type Status = "live" | "partial" | "planned";
 export interface NavChild {
@@ -69,15 +70,22 @@ export const nav: NavItem[] = [
     key: "accounts",
     label: "Finance",
     route: "accounts",
-    status: "planned",
-    phase: "Phases 4–5",
+    status: "live",
+    children: [
+      { label: "Finance overview", href: "/admin/accounts" },
+      { label: "Transactions", href: "/admin/accounts?view=transactions" },
+      { label: "Expense requests", href: "/admin/accounts?view=requests" },
+      { label: "Receivables & payables", href: "/admin/accounts?view=items" },
+      { label: "Cash & bank", href: "/admin/accounts?view=banking" },
+      { label: "Financial reports", href: "/admin/accounts?view=reports" },
+      { label: "Chart & periods", href: "/admin/accounts?view=setup" },
+    ],
   },
   {
     key: "subscriptions",
     label: "Subscriptions & Renewals",
     route: "subscriptions",
-    status: "planned",
-    phase: "Later phase",
+    status: "live",
   },
   {
     key: "documents",
@@ -139,6 +147,8 @@ export interface Overview {
   outstanding: string;
   /** Live Phase 3 delivery figures (null for non-founders). */
   delivery: Delivery | null;
+  /** Live Phase 4 finance overview from posted journals (null for non-founders). */
+  finance: FinanceOverview | null;
   trend: { month: string; revenue: string; expenses: string }[];
 }
 export function role(u: User) {

@@ -58,7 +58,7 @@ export function FinanceChart({
         />
         <Area
           dataKey="revenue"
-          name="Revenue (demo)"
+          name="Revenue"
           type="monotone"
           stroke="var(--chart-1)"
           strokeWidth={2.5}
@@ -68,7 +68,7 @@ export function FinanceChart({
         />
         <Area
           dataKey="expenses"
-          name="Expenses (demo)"
+          name="Expenses"
           type="monotone"
           stroke="var(--brass)"
           strokeWidth={2}

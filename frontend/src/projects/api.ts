@@ -53,8 +53,10 @@ export type Project = {
     estimated_hours: string | null;
     logged_hours: number;
     effort_used: number | null;
-    revenue: null;
-    costs: null;
+    /** Posted ledger amounts tagged to this project (Phase 4). */
+    revenue: string;
+    costs: string;
+    margin: string;
     note: string;
   };
 };

@@ -247,3 +247,14 @@ Revision 0005 is additive and was applied after logical dumps of both schemas. I
 | `project_files` | Project, optional task, name, type, size, MEDIUMBLOB content, uploader. Append-only. |
 
 It also adds `meetings.project_id` (nullable, indexed `ix_meetings_project_id`, foreign key `fk_meetings_project`) so internal meetings reuse CRM meeting records. Runtime code imports `migrations/runtime_v5.py`, which combines the v4 CRM tables with these. Runtime grants are least privilege: no DELETE except team membership and a founder's own time entries. Downgrades are refused until an archival migration exists. Milestones and tasks carry a `position` for ordering, and projects check non-negative budgets. This simplifies the planned delivery design above: daily updates are per founder rather than per project, and time entries record minutes rather than start and end times.
+
+## Implemented local finance schema (revision 0006)
+
+Revision 0006 is additive and was applied after logical dumps of both schemas. From the frozen `migrations/finance_v6.py` snapshot it creates `finance_lock`, `number_series`, `accounts`, `periods`, `counterparties`, `expense_categories`, `subscriptions`, `renewal_reminders`, `expense_requests`, `request_events`, `finance_events`, `posting_lines`, `journal_entries`, `journal_lines`, `settlements`, `prepaid_schedules`, `bank_statements`, `bank_lines`, `recon_matches`, `recon_members` and `finance_files`, and seeds the 21-account chart and 12 expense categories.
+
+- `journal_lines` stores DECIMAL(15,2) debit and credit with CHECK constraints allowing exactly one positive side.
+- `finance_events.dedupe_key` is unique (business reference per account or counterparty, with a generation suffix freed by reversal), `reverses` is a unique self-reference, and `source_type`/`source_id` is unique for Phase 5 documents.
+- `post_entry(batch, event)` (SQL SECURITY DEFINER) is the only writer of `journal_entries` and `journal_lines`. It validates the open period, balance, active postable accounts and required counterparties, then removes the staged `posting_lines`. `close_period` closes only the earliest open month.
+- Triggers reject UPDATE and DELETE on `finance_events`, `journal_entries`, `journal_lines`, `settlements` and `bank_lines`, reopening or deleting a closed period, and changes to a finalized statement.
+- `renewal_reminders` is unique on (subscription, renewal date, offset), so each 30/15/7/1-day notice is recorded once.
+- The runtime user has SELECT only on the journal tables and EXECUTE on the two procedures. `demo_metrics` is retained but no longer read.

@@ -30,15 +30,17 @@ for (const [index, device] of ["desktop", "tablet", "mobile"].entries()) {
       await page.locator(".cover img").evaluate((img: HTMLImageElement) => img.decode());
     await page.screenshot({ path: path.join(dir, "login-" + device + ".png"), fullPage: true });
     await login(page, index);
-    // Real name, live CRM figures and labelled demo finance.
+    // Real name, live CRM figures and live ledger finance (Phase 4 retired the demo figures).
     await expect(page.getByText(new RegExp(", " + accounts[index].email.split("@")[0], "i"))).toBeVisible();
-    await expect(page.getByText("Demo data").first()).toBeVisible();
+    await expect(page.getByText("Demo data")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Financial performance" }).getByText("Live")).toBeVisible();
     await expect(page.getByText("Live").first()).toBeVisible();
-    await expect(page.locator(".chart .recharts-area-curve").first()).toBeVisible();
+    // Empty test books draw flat zero curves, so check the chart surface rather than a curve's height.
+    await expect(page.locator(".chart .recharts-surface").first()).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
     await page.screenshot({ path: path.join(dir, "dashboard-" + device + ".png"), fullPage: true });
     await page.getByLabel("Show data table").click();
-    await expect(page.getByRole("cell", { name: "48,600" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Revenue · AED" })).toBeVisible();
     expect(errors).toEqual([]);
   });
 }
@@ -63,8 +65,11 @@ test("sidebar, search, planned module, notifications, theme and logout", async (
   await box.fill("subscriptions");
   await box.press("Enter");
   await expect(page).toHaveURL(/\/admin\/subscriptions$/);
+  await expect(page.getByRole("heading", { name: "Subscriptions & Renewals" })).toBeVisible();
+  await expect(page.getByText(/Costs here are estimates, not transactions/)).toBeVisible();
+  // Modules from later phases stay clearly planned.
+  await nav.getByRole("link", { name: "Invoices" }).click();
   await expect(page.getByText(/Planned module/)).toBeVisible();
-  await expect(page.getByText(/never posts an expense automatically/)).toBeVisible();
   // Create menu marks unbuilt actions as planned and disabled.
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("menuitem", { name: /New quotation/ })).toHaveAttribute("aria-disabled", "true");

@@ -68,7 +68,8 @@ def test_project_routes_are_private(client, route):
 
 def test_schema_0005(admin_db):
     with admin_db.connect() as db:
-        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+        # 0005 is applied (later revisions build on it).
+        assert db.execute(text("SELECT version_num FROM alembic_version")).scalar() >= "0005"
     names = set(inspect(admin_db).get_table_names())
     assert {t.name for t in project_tables} <= names
     assert "project_id" in {c["name"] for c in inspect(admin_db).get_columns("meetings")}
@@ -112,7 +113,7 @@ def test_client_to_team_report_workflow(team):
     assert pw(f"/milestones/{m1}", {"done": True}, "PATCH").status_code == 200
     p = c.get(P + f"/{pid}").json()
     assert p["progress"] == 100 and p["hours_logged"] == 1.5
-    assert p["profitability"]["effort_used"] == 4 and p["profitability"]["revenue"] is None
+    assert p["profitability"]["effort_used"] == 4 and p["profitability"]["revenue"] == "0.00"
     # Team report for the week.
     week = c.get(P + "/reports/weekly").json()
     mine = next(x for x in week["people"] if x["user_id"] == me)
