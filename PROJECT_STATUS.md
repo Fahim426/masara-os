@@ -12,7 +12,7 @@
 
 ## Last checkpoint
 
-**Phase 4 complete (Git checkpoint "Phase 4: accounting, expenses, subscriptions and renewals").** Stop here for founder review before Phase 5.
+**Phase 4 complete (Git checkpoint bb89955).** Stop here for founder review before Phase 5.
 
 - **Migration:** additive revision `0006_finance` applied to both schemas after dumps in `.local/backups/*-pre0006-20261203-063228.sql`. Downgrade and re-upgrade verified on the test schema.
 - **Development data:** 4 users, 6 leads and 17 CRM events unchanged; the chart (21 accounts) and 12 categories are configuration; **no financial transactions** are seeded. The development API was restarted on the final build.
