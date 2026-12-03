@@ -15,6 +15,7 @@ import base64
 import json
 import html
 import shutil
+import os
 import subprocess
 import tempfile
 import threading
@@ -310,13 +311,23 @@ def render_pdf(page_html: str) -> bytes:
     installed = any((ROOT / d / "node_modules").exists() for d in ("tools/pdf", "frontend"))
     if not node or not SCRIPT.exists() or not installed:
         raise HTTPException(503, "The PDF renderer is not available (needs Node and Playwright with a Chromium browser)")
-    with _slots, tempfile.TemporaryDirectory(prefix="masara-pdf-") as tmp:
-        src, out = Path(tmp) / "doc.html", Path(tmp) / "doc.pdf"
-        src.write_text(page_html, encoding="utf-8")
-        try:
-            done = subprocess.run([node, str(SCRIPT), str(src), str(out)], capture_output=True, timeout=90, cwd=str(ROOT))
-        except subprocess.TimeoutExpired:
-            raise HTTPException(503, "PDF rendering timed out")
-        if done.returncode != 0 or not out.exists() or out.stat().st_size < 1000:
-            raise HTTPException(503, "PDF rendering failed")
-        return out.read_bytes()
+    # Bounded queue: wait at most 20 s for one of the render slots instead of piling up workers.
+    if not _slots.acquire(timeout=20):
+        raise HTTPException(503, "The PDF renderer is busy. Retry in a moment.")
+    try:
+        with tempfile.TemporaryDirectory(prefix="masara-pdf-") as tmp:
+            src, out = Path(tmp) / "doc.html", Path(tmp) / "doc.pdf"
+            src.write_text(page_html, encoding="utf-8")
+            # The child gets no database or application secrets: only what it needs to start.
+            keep = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME",
+                    "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "PLAYWRIGHT_BROWSERS_PATH"}
+            env = {k: v for k, v in os.environ.items() if k.upper() in keep or k.upper().startswith("MASARA_PDF_")}
+            try:
+                done = subprocess.run([node, str(SCRIPT), str(src), str(out)], capture_output=True, timeout=90, cwd=str(ROOT), env=env)
+            except subprocess.TimeoutExpired:
+                raise HTTPException(503, "PDF rendering timed out")
+            if done.returncode != 0 or not out.exists() or out.stat().st_size < 1000:
+                raise HTTPException(503, "PDF rendering failed")
+            return out.read_bytes()
+    finally:
+        _slots.release()

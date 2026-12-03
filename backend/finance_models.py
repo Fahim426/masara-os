@@ -230,6 +230,16 @@ class RequestEdit(Model):
     receipt_note: Text | None = None
 
 
+class ReimburseIn(Model):
+    """Reimburse one founder's personal payments, fully or partly, oldest item first unless lines are named."""
+    user_id: int
+    date: date
+    cash_account_id: int
+    amount: Money
+    reference: Annotated[str, Field(min_length=1, max_length=80)]
+    line_ids: Annotated[list[int], Field(max_length=50)] = []
+
+
 class DecisionIn(Model):
     version: int
     note: Annotated[str, Field(max_length=1000)] = ""

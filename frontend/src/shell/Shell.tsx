@@ -70,7 +70,11 @@ import { rep } from "../billing/api";
 import { aed, eventLink, fin, requestLink, type Renewal } from "../finance/api";
 
 type BillingNotice = { kind: string; severity: string; title: string; detail: string; href: string };
-type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number };
+type Disclosure = { kind: string; at: string; actor: string; summary: string; request_id?: number; event_id?: number };
+type FinanceAlerts = { renewals: Renewal[]; approvals: number; returned: number; transparency?: Disclosure[] };
+const WEEK = 7 * 24 * 3600 * 1000;
+/** Seat-holder actions every founder is told about: self-approvals, manual journals, opening balances, reversals. */
+const recentDisclosures = (f?: FinanceAlerts) => (f?.transparency || []).filter((d) => Date.now() - Date.parse(d.at + (d.at.endsWith("Z") ? "" : "Z")) < WEEK);
 
 export const icons: Record<string, LucideIcon> = {
   dashboard: House,
@@ -581,6 +585,25 @@ function Notifications({ crm, delivery, finance, billing = [] }: { crm?: Summary
           </ul>
         </>
       )}
+      {finance?.transparency && finance.transparency.length > 0 && (
+        <>
+          <h3 className="sub-head">Finance seat activity</h3>
+          <ul aria-label="Finance seat activity">
+            {finance.transparency.map((d, i) => (
+              <li key={d.kind + i}>
+                <Link href={d.request_id ? requestLink(d.request_id) : d.event_id ? eventLink(d.event_id) : "/admin/accounts?view=items"}>
+                  <span className={"dot " + (d.kind === "self_approved" || d.kind === "reversal" ? "late" : "")} aria-hidden />
+                  <span>
+                    <b>{d.summary}</b>
+                    <small>{d.actor} · disclosed to every founder</small>
+                  </span>
+                  <small>{dubaiDate(d.at.slice(0, 10))}</small>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {work.length > 0 && (
         <>
           <h3 className="sub-head">Tasks and milestones</h3>
@@ -741,7 +764,7 @@ export function Shell({
     (crm?.my_overdue || 0) +
     (crm?.my_upcoming || 0) +
     (delivery?.reminders.length || 0) +
-    (finance ? finance.renewals.length + finance.approvals + finance.returned : 0) +
+    (finance ? finance.renewals.length + finance.approvals + finance.returned + recentDisclosures(finance).length : 0) +
     billing.length;
   const toggle = () => {
     localStorage.setItem("masara-rail", expanded ? "collapsed" : "expanded");

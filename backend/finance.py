@@ -66,12 +66,16 @@ def reader(request: Request):
         db.commit()
 
 
-def write(request: Request, payload, fn, seat_required=True, keyed=True):
-    """One serialized transaction: identity, finance lock, seat check, idempotency, work."""
+def write(request: Request, payload, fn, seat_required=True, keyed=True, fresh=False):
+    """One serialized transaction: identity, finance lock, seat check, idempotency, work.
+
+    ``fresh`` marks sensitive commands (bank details, closes, reversals, voids, manual journals)
+    that need a sign-in or reauthentication within the last 15 minutes. In production the seat
+    holder must also have two-factor authentication enabled."""
     for attempt in range(3):
         with Session(engine.execution_options(isolation_level="READ COMMITTED")) as db:
             try:
-                u = identity(db, request, True)
+                u = identity(db, request, True, fresh=fresh)
                 if not u["founder"]:
                     record(db, "finance.write.denied", u["id"])
                     db.commit()
@@ -83,6 +87,8 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True):
                     record(db, "finance.write.denied", u["id"])
                     db.commit()
                     fail(403, "Only the designated finance founder can do this")
+                if seat_required and u["mfaRequired"] and not u["mfaEnabled"]:
+                    fail(403, "Enable two-factor authentication in Settings before recording financial transactions")
                 work = lambda: jsonable_encoder(fn(db, u))
                 result = command(request, db, u, jsonable_encoder(payload), work) if keyed else work()
                 db.commit()
@@ -94,8 +100,8 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True):
                 raise
 
 
-def audit(db, u, action):
-    record(db, "finance." + action, u["id"])
+def audit(db, u, action, target="", detail=""):
+    record(db, "finance." + action, u["id"], target, detail)
 
 
 def names(db):
@@ -460,7 +466,7 @@ def record_journal(b: fm.JournalIn, request: Request):
         audit(db, u, "journal.posted")
         return ev
 
-    return write(request, b, run)
+    return write(request, b, run, fresh=True)
 
 
 @router.post("/transactions/opening", status_code=201)
@@ -474,7 +480,7 @@ def record_opening(b: fm.JournalIn, request: Request):
         audit(db, u, "opening.posted")
         return ev
 
-    return write(request, b, run)
+    return write(request, b, run, fresh=True)
 
 
 @router.post("/transactions/advance-recognition", status_code=201)
@@ -516,7 +522,7 @@ def reverse_event(i: int, b: fm.ReverseIn, request: Request):
         audit(db, u, "event.reversed")
         return ev
 
-    return write(request, b, run)
+    return write(request, b, run, fresh=True)
 
 
 @router.post("/settlements", status_code=201)
@@ -875,6 +881,12 @@ def request_action(i: int, action: str, b: fm.DecisionIn, request: Request):
                 fail(409, "Only submitted requests can be decided")
             if action in ("reject", "return") and len(b.note) < 3:
                 fail(422, "Give the claimant a reason")
+            if action == "approve":
+                has_file = db.scalar(select(finance_files.c.id).where(finance_files.c.request_id == i).limit(1))
+                if not (has_file or (r["receipt_note"] or "").strip()):
+                    fail(422, "Attach the receipt, or record why none exists, before approving")
+                if r["claimant_id"] == u["id"] and len(b.note.strip()) < 10:
+                    fail(422, "Approving your own request needs a note of at least 10 characters; every founder is notified")
             status = {"approve": "approved", "reject": "rejected", "return": "returned"}[action]
             db.execute(
                 expense_requests.update().where(expense_requests.c.id == i).values(
@@ -883,6 +895,8 @@ def request_action(i: int, action: str, b: fm.DecisionIn, request: Request):
                 )
             )
             request_log(db, u, i, status, b.note)
+            if action == "approve" and r["claimant_id"] == u["id"]:
+                audit(db, u, "request.self_approved", f"request:{i}", f"{r['title']} · AED {s(r['amount'])}")
             return {"id": i, "status": status, "self_approved": r["claimant_id"] == u["id"]}
         r = own_open_request(db, u, i, b.version)
         if action == "submit":
@@ -965,23 +979,135 @@ def record_request(i: int, b: fm.RecordIn, request: Request):
     return write(request, b, run)
 
 
+# ---------- founder reimbursements ----------
+
+
+def owed_to_founders(db):
+    """Open amounts the company owes each founder for personal payments (payable items on their claimant account)."""
+    who = dict(db.execute(select(users.c.id, users.c.name).where(users.c.founder == True, users.c.active == True)).all())
+    claimants = dict(db.execute(select(counterparties.c.user_id, counterparties.c.id).where(counterparties.c.kind == "claimant", counterparties.c.user_id.isnot(None))).all())
+    out_ = []
+    for uid, name in sorted(who.items()):
+        cp = claimants.get(uid)
+        items = [r for r in L.open_items(db, "payable", cp) if r["side"] == "credit"] if cp else []
+        on_account = sum((Decimal(r["residual"]) for r in L.open_items(db, "payable", cp) if r["side"] == "debit"), ZERO) if cp else ZERO
+        reimbursed = db.scalar(
+            select(func.coalesce(func.sum(lines.c.debit), 0)).join(entries, entries.c.id == lines.c.entry_id).join(events, events.c.id == entries.c.event_id)
+            .where(lines.c.counterparty_id == cp, lines.c.account_id == L.control_account(db, "payable")["id"], events.c.kind == "payment")
+        ) if cp else ZERO
+        out_.append({
+            "user_id": uid, "name": name, "counterparty_id": cp,
+            "outstanding": s(sum((Decimal(r["residual"]) for r in items), ZERO) - on_account),
+            "reimbursed_to_date": s(reimbursed),
+            "items": [{k: r[k] for k in ("id", "number", "effective_date", "description", "original", "residual", "due_date")} for r in items],
+        })
+    return out_
+
+
+@router.get("/reimbursements")
+def reimbursements(ctx=Depends(reader)):
+    db, u = ctx
+    found = owed_to_founders(db)
+    return {"founders": found, "total_outstanding": s(sum((Decimal(f["outstanding"]) for f in found), ZERO))}
+
+
+@router.post("/reimbursements", status_code=201)
+def reimburse(b: fm.ReimburseIn, request: Request):
+    """Pay a founder back, fully or partly. Allocates to their open items, oldest first; never more than owed.
+
+    The expense was recognised once when the request was recorded; this only settles the payable."""
+    def run(db, u):
+        if not db.scalar(select(users.c.id).where(users.c.id == b.user_id, users.c.founder == True, users.c.active == True)):
+            fail(404, "Founder not found")
+        cp = db.scalar(select(counterparties.c.id).where(counterparties.c.kind == "claimant", counterparties.c.user_id == b.user_id))
+        items = [r for r in L.open_items(db, "payable", cp) if r["side"] == "credit"] if cp else []
+        if b.line_ids:
+            wanted = set(b.line_ids)
+            items = [r for r in items if r["id"] in wanted]
+            if len(items) != len(wanted):
+                fail(422, "Choose only this founder's open reimbursement items")
+        owed = sum((Decimal(r["residual"]) for r in items), ZERO)
+        if not items or owed <= 0:
+            fail(409, "Nothing is owed to this founder")
+        if b.amount > owed:
+            fail(422, f"The amount exceeds what is owed (AED {s(owed)})")
+        left, allocations = b.amount, []
+        for r in items:
+            if left <= 0:
+                break
+            part = min(left, Decimal(r["residual"]))
+            allocations.append({"line_id": r["id"], "amount": str(q(part))})
+            left -= part
+        name = names(db).get(b.user_id, "Founder")
+        ev = settlement_payment(
+            db, u,
+            fm.SettlementIn(date=b.date, cash_account_id=b.cash_account_id, counterparty_id=cp, amount=str(q(b.amount)),
+                            reference=b.reference, description=f"Reimbursement · {name}"[:500], allocations=allocations),
+            "payment",
+        )
+        audit(db, u, "reimbursement.paid", f"user:{b.user_id}", f"{ev['number']} · AED {s(b.amount)}")
+        ev["outstanding"] = s(owed - b.amount)
+        return ev
+
+    return write(request, b, run)
+
+
+# ---------- transparency ----------
+
+
+def transparency_feed(db, days=30, limit=25):
+    """Seat-holder actions every founder should see: self-approved requests, manual journals and
+    opening balances, reversals of events and of allocations."""
+    since = today() - timedelta(days=days)
+    who = names(db)
+    items = []
+    for r in db.execute(
+        select(expense_requests.c.id, expense_requests.c.title, expense_requests.c.amount, expense_requests.c.decided_by, expense_requests.c.decided_at)
+        .where(expense_requests.c.decided_by == expense_requests.c.claimant_id, expense_requests.c.status.in_(("approved", "recorded")),
+               expense_requests.c.decided_at >= since)
+    ).mappings():
+        items.append({"kind": "self_approved", "at": r["decided_at"].isoformat(), "actor": who.get(r["decided_by"], ""),
+                      "summary": f"Approved own request · {r['title']} · AED {s(r['amount'])}", "request_id": r["id"]})
+    for r in db.execute(
+        select(events.c.id, events.c.number, events.c.kind, events.c.description, events.c.reverses, entries.c.posted_by, entries.c.posted_at)
+        .join(entries, entries.c.event_id == events.c.id)
+        .where(or_(events.c.kind.in_(("journal", "opening")), events.c.reverses.isnot(None)), entries.c.posted_at >= since)
+    ).mappings():
+        kind = "reversal" if r["reverses"] else ("manual_journal" if r["kind"] == "journal" else "opening_balance")
+        label = {"reversal": "Reversed an event", "manual_journal": "Posted a manual journal", "opening_balance": "Posted opening balances"}[kind]
+        items.append({"kind": kind, "at": r["posted_at"].isoformat(), "actor": who.get(r["posted_by"], ""),
+                      "summary": f"{label} · {r['number']} · {r['description']}"[:200], "event_id": r["id"]})
+    for r in db.execute(
+        select(settlements.c.id, settlements.c.amount, settlements.c.actor, settlements.c.created_at)
+        .where(settlements.c.reverses.isnot(None), settlements.c.event_id.is_(None), settlements.c.created_at >= since)
+    ).mappings():
+        items.append({"kind": "allocation_reversal", "at": r["created_at"].isoformat(), "actor": who.get(r["actor"], ""),
+                      "summary": f"Reversed an allocation · AED {s(r['amount'])}"})
+    items.sort(key=lambda x: x["at"], reverse=True)
+    return items[:limit]
+
+
 # ---------- files ----------
 
 
-async def read_upload(request: Request):
-    name = unquote(request.headers.get("X-Filename", ""))
-    if not re.fullmatch(r"[\w .()-]{1,165}\.(txt|pdf|png|jpe?g)", name, re.I):
-        fail(422, "Choose TXT, PDF, PNG or JPEG")
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > 1048576:
-            fail(413, "Maximum file size is 1 MiB")
-        content.extend(chunk)
-    from starlette.concurrency import run_in_threadpool
-    from .crm_files import validate
+def authenticated(request: Request):
+    """Session, origin, CSRF and founder checks before any upload byte is read or scanned."""
+    with Session(engine) as db:
+        u = identity(db, request, True)
+        if not u["founder"]:
+            record(db, "finance.write.denied", u["id"])
+            db.commit()
+            fail(403, "Founder access required")
+        db.commit()
 
-    await run_in_threadpool(validate, name, bytes(content))
-    return name, bytes(content)
+
+async def read_upload(request: Request):
+    from starlette.concurrency import run_in_threadpool
+    from .crm_files import read_upload as read_checked
+
+    await run_in_threadpool(authenticated, request)
+    name, content, _ = await read_checked(request)
+    return name, content
 
 
 @router.post("/requests/{i:int}/files", status_code=201)
@@ -1035,9 +1161,12 @@ def download(i: int, ctx=Depends(reader)):
         r = db.execute(select(expense_requests.c.status, expense_requests.c.claimant_id).where(expense_requests.c.id == row["request_id"])).first()
         if r.status == "draft" and r.claimant_id != u["id"]:
             fail(404, "Record not found")
-    audit(db, u, "file.downloaded")
+    from .crm_files import verified
+
+    data = verified(row)
+    record(db, "finance.file.downloaded", u["id"], f"finance_file:{i}", row["name"][:200])
     return Response(
-        row["content"],
+        data,
         media_type=TYPES[Path(row["name"]).suffix.lower()],
         headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["name"], safe=""), "X-Content-Type-Options": "nosniff"},
     )
@@ -1073,6 +1202,9 @@ def import_statement(b: fm.StatementIn, request: Request):
         L.cash_account(db, b.account_id)
         if b.end_date < b.start_date or b.end_date > today():
             fail(422, "Check the statement dates")
+        closed = L.last_closed(db)
+        if closed and b.end_date <= closed:
+            fail(409, f"Statements ending in a closed period (through {closed.isoformat()}) cannot be imported. Reconcile in the open period.")
         if any(not (b.start_date <= l.date <= b.end_date) for l in b.lines):
             fail(422, "Every statement line must fall within the statement dates")
         if any(l.amount == 0 for l in b.lines):
@@ -1273,23 +1405,34 @@ def close_period(i: int, request: Request):
             fail(404, "Record not found")
         if p["end_date"] >= today():
             fail(409, "A period can be closed only after it ends")
-        tb = L.trial_balance(db, p["start_date"], p["end_date"])
+        end = p["end_date"]
+        tb = L.trial_balance(db, p["start_date"], end)
+        open_st = db.scalar(select(func.count()).select_from(statements).where(statements.c.status == "open", statements.c.end_date <= end))
+        prepaid_due = L.unrecognized_prepaid(db, end)
         checks = {
             "trial_balance_balanced": tb["balanced"],
-            "receivables_tie_out": L.control_tie_out(db, "receivable", today())["ties"],
-            "payables_tie_out": L.control_tie_out(db, "payable", today())["ties"],
+            "receivables_tie_out": L.control_tie_out(db, "receivable", end)["ties"],
+            "payables_tie_out": L.control_tie_out(db, "payable", end)["ties"],
+            "bank_statements_finalized": not open_st,
+            "prepaid_recognized": not prepaid_due,
             "totals": tb["totals"],
         }
         warnings = []
-        pending = db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.status.in_(("submitted", "approved")), expense_requests.c.expense_date <= p["end_date"]))
+        pending = db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.status.in_(("submitted", "approved")), expense_requests.c.expense_date <= end))
         if pending:
             warnings.append(f"{pending} expense request(s) dated in or before this period are not yet recorded")
-        open_st = db.scalar(select(func.count()).select_from(statements).where(statements.c.status == "open", statements.c.end_date <= p["end_date"]))
-        if open_st:
-            warnings.append(f"{open_st} bank statement(s) ending in this period are not finalized")
         checks["warnings"] = warnings
-        if not all(checks[k] for k in ("trial_balance_balanced", "receivables_tie_out", "payables_tie_out")):
-            fail(409, "Close checks failed. Review the trial balance and open items.")
+        problems = []
+        if not checks["trial_balance_balanced"]:
+            problems.append("the trial balance does not balance")
+        if not (checks["receivables_tie_out"] and checks["payables_tie_out"]):
+            problems.append("receivable or payable open items do not tie to their control accounts at the period end")
+        if open_st:
+            problems.append(f"{open_st} bank statement(s) ending in this period are not finalized")
+        if prepaid_due:
+            problems.append(f"{len(prepaid_due)} prepaid schedule(s) have months due for recognition")
+        if problems:
+            fail(409, "Close checks failed: " + "; ".join(problems) + ".")
         import json
         from sqlalchemy import text as sql
         from sqlalchemy.exc import DBAPIError
@@ -1301,7 +1444,7 @@ def close_period(i: int, request: Request):
         audit(db, u, "period.closed")
         return {"id": i, "checks": checks}
 
-    return write(request, {"close": i}, run, keyed=False)
+    return write(request, {"close": i}, run, keyed=False, fresh=True)
 
 
 # ---------- reports ----------
@@ -1425,27 +1568,12 @@ def monthly_equivalent(amount, cadence):
     return q(Decimal(amount) / L.CADENCE_MONTHS[cadence])
 
 
-def sync_reminders(db):
-    """Record each 30/15/7/1-day renewal notice once, however often this runs."""
-    t = today()
-    soon = db.execute(
-        select(subscriptions.c.id, subscriptions.c.renewal_date).where(
-            subscriptions.c.status == "active", subscriptions.c.renewal_date >= t, subscriptions.c.renewal_date <= t + timedelta(days=30)
-        )
-    ).all()
-    for sid, renewal in soon:
-        for offset in OFFSETS:
-            due = renewal - timedelta(days=offset)
-            if due <= t:
-                db.execute(
-                    renewal_reminders.insert().prefix_with("IGNORE").values(
-                        subscription_id=sid, renewal_date=renewal, offset_days=offset, due_on=due, created_at=now()
-                    )
-                )
+def notices_due(renewal, t):
+    """30/15/7/1-day renewal notices already due for this renewal date. Derived on read: GET routes write nothing."""
+    return sorted((o for o in OFFSETS if renewal - timedelta(days=o) <= t), reverse=True)
 
 
 def renewal_alerts(db):
-    sync_reminders(db)
     t = today()
     found = rows(
         db,
@@ -1457,8 +1585,8 @@ def renewal_alerts(db):
     for r in found:
         d = date.fromisoformat(str(r["renewal_date"]))
         r["days_left"] = (d - t).days
-        notices = list(db.scalars(select(renewal_reminders.c.offset_days).where(renewal_reminders.c.subscription_id == r["id"], renewal_reminders.c.renewal_date == d)))
-        r["notices"] = sorted(notices, reverse=True)
+        notices = notices_due(d, t)
+        r["notices"] = notices
         r["stage"] = "expired" if r["days_left"] < 0 else (f"{min(notices)}-day notice" if notices else "upcoming")
     return found
 
@@ -1494,7 +1622,6 @@ def subscription_rows(db, *cond):
 @router.get("/subscriptions")
 def list_subscriptions(ctx=Depends(reader)):
     db, u = ctx
-    sync_reminders(db)
     found = subscription_rows(db)
     active = [r for r in found if r["status"] == "active"]
     return {
@@ -1600,7 +1727,7 @@ def export_subscriptions(ctx=Depends(reader)):
     found = subscription_rows(db)
     return csv_response(
         db, u, "masara-subscriptions.csv",
-        ["Name", "Vendor", "Category", "Status", "Cadence", "Estimated cost per cycle (AED)", "Monthly estimate (AED)", "Next renewal", "Days left", "Auto-renew", "Owner", "Project", "Recorded payments (AED)"],
+        ["Name", "Vendor", "Category", "Status", "Cadence", "Estimated cost per cycle (AED)", "Monthly estimate (AED)", "Next renewal", "Days left", "Auto-renew", "Owner", "Project", "Expensed to date (AED)"],
         [[r["name"], r["vendor"], r["category"], r["status"], r["cadence"], r["amount"], r["monthly_estimate"], r["renewal_date"], r["days_left"], "Yes" if r["auto_renew"] else "No", r["owner"], r["project"] or "", r["paid_total"]] for r in found],
         "finance.export.subscriptions",
     )
@@ -1674,6 +1801,7 @@ def alerts(ctx=Depends(reader)):
         "renewals": renewal_alerts(db),
         "approvals": db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.status == "submitted")) if u["canWriteFinance"] else 0,
         "returned": db.scalar(select(func.count()).select_from(expense_requests).where(expense_requests.c.claimant_id == u["id"], expense_requests.c.status == "returned")),
+        "transparency": transparency_feed(db),
     }
 
 

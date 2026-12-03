@@ -11,6 +11,7 @@ import { Badge, Card } from "../components/ui/states";
 import { Sessions } from "../Sessions";
 import { CompanySettings } from "../billing/CompanySettings";
 import { PasswordCard } from "../billing/PasswordCard";
+import { TwoFactorCard } from "../auth/TwoFactorCard";
 
 export function SettingsPage() {
   const { user, dark, setDark } = useShell();
@@ -24,7 +25,7 @@ export function SettingsPage() {
       </div>
       {user.passwordInitial && (
         <p className="toast error" role="alert">
-          You are still using the shared initial password. Change it below; every founder needs a unique password before production.
+          Activate your account: replace the shared initial password below. Until you do, the rest of the workspace stays locked.
         </p>
       )}
       <div className="dash-row">
@@ -63,29 +64,32 @@ export function SettingsPage() {
           </div>
         </Card>
       </div>
-      {user.founder && <CompanySettings />}
+      {user.founder && !user.passwordInitial && <CompanySettings />}
       <div className="dash-row">
         <Card title="Active sessions">
           <Sessions csrf={user.csrf} />
         </Card>
-        <Card title="Change password" badge={<Badge kind="live">Live</Badge>}>
-          <PasswordCard />
+        <Card title={user.passwordInitial ? "Activate your account" : "Change password"} badge={<Badge kind="live">Live</Badge>}>
+          <PasswordCard csrf={user.csrf} initial={user.passwordInitial} />
         </Card>
       </div>
       <div className="dash-row">
-        <Card title="Account security" badge={<Badge kind="warn">Partly live</Badge>}>
+        <Card title="Two-factor authentication" badge={<Badge kind="live">Live</Badge>}>
+          {user.passwordInitial ? <p className="muted">Available after activation.</p> : <TwoFactorCard csrf={user.csrf} />}
+        </Card>
+        <Card title="Account security" badge={<Badge kind="live">Live</Badge>}>
           <ul className="plan-list icons">
             <li>
-              <KeyRound size={16} aria-hidden /> Passwords can be changed here, and a
-              custodian-issued, single-use recovery code resets a forgotten one.
+              <KeyRound size={16} aria-hidden /> Each founder activates an individual password (14+ characters). A
+              custodian-issued, single-use code resets a forgotten one; any password change cancels outstanding codes.
             </li>
             <li>
-              <ShieldCheck size={16} aria-hidden /> Two-factor authentication: the
-              session flow is ready for a challenge step before production.
+              <ShieldCheck size={16} aria-hidden /> Two-factor authentication with any authenticator app, mandatory for
+              the finance seat in production. Bank details, closes, reversals, voids and manual journals ask for your
+              password again after 15 minutes.
             </li>
             <li>
-              <LockKeyhole size={16} aria-hidden /> Encrypted backups and recovery drills
-              are required before production.
+              <LockKeyhole size={16} aria-hidden /> Backups are encrypted and verified, and a restore drill checks them.
             </li>
           </ul>
         </Card>

@@ -53,3 +53,19 @@ PDF and preview HTML are built from server-escaped snapshots; previews render in
 ## Final refinements addendum
 
 Password changes run through the `change_password` DEFINER procedure (the runtime user still cannot write `users`): compare-and-set of the stored hash, `password_initial` cleared, every other session deleted, audit row `password.changed`. The endpoint is rate limited per account and rejects passwords shorter than 12 characters, equal to the current or initial password, containing the email name, or with fewer than six distinct characters. The shared initial password lives only in `.local/private`; `scripts/preflight.py` fails production while any active user still has `password_initial`. Fonts are embedded from local files, so rendering makes no network requests. PDF printing is Linux compatible: `MASARA_PDF_BROWSER_PATH`, `MASARA_PDF_CHANNEL`, `MASARA_PDF_NO_SANDBOX=1` and `MASARA_PDF_DRY_RUN=1` control the renderer.
+
+## Phase 7 addendum
+
+Supersedes the 12-character rule above. Full register and evidence: [consolidated remediation report](CONSOLIDATED_REMEDIATION_REPORT.md).
+
+- **Identities.** `auth_<env>` handles sign-in, sessions, credentials and two-factor state. `runtime_<env>` cannot read password hashes or MFA secrets, cannot create or change sessions (it refreshes activity through `touch_session`), and cannot delete documents. `post_entry`, `close_period` and the settlement trigger accept only the current finance-seat holder.
+- **Activation.** A founder on the shared initial password can only use `/me`, password change, reauth and logout. Every other route returns 403 with `X-Account-State: activation`. Custodian activation and recovery codes (`python -m backend.recovery`) are single use, expire after 20 minutes and are bound to the credential epoch, so any credential change voids them.
+- **Passwords.** 14–256 characters, and not the name, the company name, the initial password or the current one.
+- **Two-factor.** TOTP (RFC 6238). The secret is sealed with AES-GCM under `mfa_key`. Replay is refused. There are 8 hashed single-use recovery codes, and the custodian can reset MFA (`--reset-mfa`, audited). Sign-in issues an `mfa`-stage session, valid 5 minutes, that opens nothing until the code is verified, and the session ID is rotated afterwards. Two-factor is mandatory for the finance seat in production.
+- **Recent authentication.** Manual journals, openings, reversals, closes, invoice voids, payment reversals, the company profile and MFA changes need a password (and code) confirmation within 15 minutes. This shows as `X-Account-State: reauth`, and the UI asks and retries once.
+- **Files.** Uploads authenticate before reading any byte. Content is checked against its type and scanned fail-closed (Defender, ClamAV or `MASARA_SCANNER`). SHA-256 is verified on every download. Cached PDFs are verified, atomic and kept per environment.
+- **Renderer.** Real Chromium sandbox, no JavaScript, offline, only the input file and `data:` resources, no secrets in its environment, and a bounded queue.
+- **Headers.** Route-specific CSP is preserved. The app CSP sets `worker-src 'none'` and `frame-ancestors 'none'`. Requests carrying `Service-Worker` are refused. HSTS is on in production. Logout sends `Clear-Site-Data`.
+- **Transparency.** Self-approvals (which need a note), manual journals, opening balances and reversals are listed to every founder in notifications.
+- **Audit.** Rows carry target and detail. Session denials are recorded only for real sessions.
+- **Local ACLs.** `scripts/local.py harden` limits `.local/private`, `documents`, `backups` and `mysql-data` to the workspace account and `MASARA_SERVICE_ACCOUNT`.

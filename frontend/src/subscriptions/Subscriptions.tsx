@@ -195,7 +195,7 @@ export function Subscriptions() {
                       <th className="num">Est. per cycle</th>
                       <th className="num hide-sm">Monthly</th>
                       <th className="hide-sm">Owner</th>
-                      <th className="hide-sm">Paid to date</th>
+                      <th className="hide-sm">Expensed to date</th>
                       <th />
                     </tr>
                   </thead>
@@ -229,7 +229,7 @@ export function Subscriptions() {
                           <td className="hide-sm">{s.owner}</td>
                           <td className="hide-sm">
                             AED {aed(s.paid_total)}
-                            {s.last_paid && <small className="muted block-sm">last {dubaiDate(s.last_paid)}</small>}
+                            {s.last_paid && <small className="muted block-sm">last expense {dubaiDate(s.last_paid)}</small>}
                           </td>
                           <td className="row-actions">
                             {s.status === "active" &&

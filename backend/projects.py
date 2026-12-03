@@ -851,39 +851,33 @@ async def upload(
     open_project(db, project_id)
     if task_id and one(db, tasks, task_id)["project_id"] != project_id:
         fail(422, "The task belongs to a different project")
-    name = unquote(request.headers.get("X-Filename", ""))
-    if not re.fullmatch(r"[\w .()-]{1,165}\.(txt|pdf|png|jpe?g)", name, re.I):
-        fail(422, "Choose TXT, PDF, PNG or JPEG")
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > 1048576:
-            fail(413, "Maximum file size is 1 MiB")
-        content.extend(chunk)
-    from starlette.concurrency import run_in_threadpool
-    from .crm_files import validate
+    from .crm import take_lock
+    from .crm_files import read_upload
 
-    await run_in_threadpool(validate, name, bytes(content))
+    name, content, sha = await read_upload(request)
+    take_lock(db)
 
     def add():
         f = insert(
             db, project_files, project_id=project_id, task_id=task_id, name=name,
-            content=bytes(content), uploaded_by=u["id"], at=now(),
+            content=content, sha256=sha, uploaded_by=u["id"], at=now(),
         )
         pevent(db, u, project_id, "file.attached", name, task_id=task_id)
         return {"id": f}
 
-    return command(request, db, u, [project_id, task_id, name, hashlib.sha256(content).hexdigest()], add)
+    return command(request, db, u, [project_id, task_id, name, sha], add)
 
 
 @router.get("/files/{i:int}")
 def download(i: int, ctx=Depends(access)):
-    from .crm_files import TYPES
+    from .crm_files import TYPES, verified
 
     db, u = ctx
     row = one(db, project_files, i)
-    record(db, "project.file.downloaded", u["id"])
+    data = verified(row)
+    record(db, "project.file.downloaded", u["id"], f"project_file:{i}", row["name"][:200])
     return Response(
-        row["content"],
+        data,
         media_type=TYPES[Path(row["name"]).suffix.lower()],
         headers={
             "Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["name"], safe=""),

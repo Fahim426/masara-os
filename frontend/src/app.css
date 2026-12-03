@@ -1535,3 +1535,12 @@ a.quick svg {
     height: 190px;
   }
 }
+
+.recovery-codes {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  background: var(--surface-2, rgba(0, 0, 0, 0.04));
+  border-radius: 8px;
+  padding: 10px 14px;
+  line-height: 1.7;
+  user-select: all;
+}

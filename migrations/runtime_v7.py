@@ -10,6 +10,10 @@ for t in billing_v7.tables:
 T = meta.tables
 company_profile, documents, document_lines = T["company_profile"], T["documents"], T["document_lines"]
 payments, payment_allocations, document_events = T["payments"], T["payment_allocations"], T["document_events"]
+# Revision 0010 (statutory readiness).
+from sqlalchemy import Column as _Column, Date as _Date, String as _String  # noqa: E402
+company_profile.append_column(_Column("tax_policy_ref", _String(200), nullable=False, server_default=""))
+company_profile.append_column(_Column("cutover_date", _Date))
 
 # Phase 1-3 handles that runtime_v6 does not re-export. ``events`` stays the finance event table;
 # the CRM activity table is ``crm_events``.

@@ -23,7 +23,8 @@ def options(**env):
 
 def test_linux_uses_playwright_chromium_without_a_windows_channel():
     o = options(MASARA_PDF_PLATFORM="linux")
-    assert o["headless"] is True and "channel" not in o and "executablePath" not in o and o["args"] == []
+    assert o["headless"] is True and "channel" not in o and "executablePath" not in o
+    assert o["chromiumSandbox"] is True and "--no-sandbox" not in o["args"]
 
 
 def test_windows_default_is_edge():
@@ -31,7 +32,8 @@ def test_windows_default_is_edge():
 
 
 def test_sandbox_is_only_disabled_on_request_and_a_browser_path_wins():
-    assert options(MASARA_PDF_PLATFORM="linux", MASARA_PDF_NO_SANDBOX="1")["args"] == ["--no-sandbox"]
+    o = options(MASARA_PDF_PLATFORM="linux", MASARA_PDF_NO_SANDBOX="1")
+    assert o["chromiumSandbox"] is False and "--no-sandbox" in o["args"]
     o = options(MASARA_PDF_PLATFORM="win32", MASARA_PDF_BROWSER_PATH="/usr/bin/chromium", MASARA_PDF_CHANNEL="chrome")
     assert o["executablePath"] == "/usr/bin/chromium" and "channel" not in o
 

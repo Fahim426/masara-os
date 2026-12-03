@@ -37,7 +37,7 @@ export function CompanySettings() {
     setMsg("");
     setError("");
     try {
-      const body = { ...v, quote_valid_days: Number(v.quote_valid_days), payment_terms_days: Number(v.payment_terms_days), version: p!.version };
+      const body = { ...v, quote_valid_days: Number(v.quote_valid_days), payment_terms_days: Number(v.payment_terms_days), cutover_date: v.cutover_date || null, version: p!.version };
       await bill("/profile", user, "PUT", body);
       setMsg("Company profile saved. Documents issued earlier keep the details they were issued with.");
       const r = await bill<Profile>("/profile", user);
@@ -72,6 +72,15 @@ export function CompanySettings() {
           <Field label="Quotation terms" wide hint="One term per line"><textarea rows={4} value={v.quote_terms || ""} onChange={(e) => set("quote_terms", e.target.value)} /></Field>
           <Field label="Invoice terms" wide hint="One term per line"><textarea rows={4} value={v.invoice_terms || ""} onChange={(e) => set("invoice_terms", e.target.value)} /></Field>
           <Field label="Footer text" wide><input value={v.footer_text || ""} onChange={(e) => set("footer_text", e.target.value)} maxLength={200} /></Field>
+        </fieldset>
+        <fieldset className="wide form-grid" disabled={!seat || busy}>
+          <legend>Statutory readiness</legend>
+          <Field label="Approved tax policy reference" wide hint="The reference of the tax policy your accountant approved (for example the advisor memo). Production invoicing stays blocked until it is recorded.">
+            <input value={v.tax_policy_ref || ""} maxLength={200} onChange={(e) => set("tax_policy_ref", e.target.value)} />
+          </Field>
+          <Field label="Cutover date" hint="First business date recorded in Masara OS. Invoices cannot be dated earlier in production.">
+            <input type="date" value={v.cutover_date || ""} onChange={(e) => set("cutover_date", e.target.value)} />
+          </Field>
         </fieldset>
         {error && <p className="form-error wide" role="alert">{error}</p>}
         {msg && <p className="wide ok-text" role="status">{msg}</p>}

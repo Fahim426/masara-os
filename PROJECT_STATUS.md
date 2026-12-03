@@ -1,6 +1,6 @@
 # MASARA OS · Project status
 
-**Updated 3 December 2026 (pre-production cleanup complete locally).** Local development only. Nothing is deployed.
+**Updated 3 December 2026 (Phase 7 remediation complete locally).** Local development only. Nothing is deployed.
 
 | Phase | State | Evidence |
 |---|---|---|
@@ -13,14 +13,32 @@
 | 6 · Reports and system integration | Complete and verified locally · awaiting founder review | [Phase 6 report](docs/archive/reports/PHASE_6_COMPLETION.md) |
 | Final refinements before Phase 7 | Complete and verified locally · awaiting founder review | [Refinements report](docs/FINAL_REFINEMENTS_REPORT.md) |
 | Pre-production cleanup | Complete and verified locally · awaiting founder review | [Cleanup report](docs/CLEANUP_REPORT.md) |
+| 7 · Security and financial-integrity remediation | Complete and verified locally · **NO-GO for production** until the founder, accountant and hosting blockers are done · awaiting independent Codex verification | [Consolidated remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md) |
 
 ## Last checkpoint
 
-**Pre-production cleanup complete (Git checkpoint 766b4dc).** Stop here for founder review; do not start Phase 7 or deploy.
+**Phase 7 remediation complete (Git checkpoint: see the commit titled "Phase 7: consolidated security and financial-integrity remediation").** Stop here for independent Codex verification. Do not deploy.
 
-- **Done:** documentation archived (phase reports and reviewed screenshots now in `docs/archive`, indexed by `docs/README.md`); browser captures write to the git-ignored `.local/screenshots`; dead code and a tracked build artefact removed; mobile Documents list is now a card layout; CRM attachments are dated from their audited attach event so date filters include them; secrets and Git history reviewed (no exposed credentials); about 480 MB of regenerable npm cache and temporary logs removed. Details and remaining risks: [cleanup report](docs/CLEANUP_REPORT.md).
-- **Unchanged:** migrations 0001 to 0008, accounting rules, all tests, the brand kit, database records, `.local/private` and all database backups. The four founder accounts still hold the shared initial password; `scripts/preflight.py` fails until each changes it.
-- **Verification:** see the cleanup report (Pytest, Vitest, Playwright, TypeScript, ESLint, build; run sequentially).
+- **Done:** both audits were consolidated into register R01–R36 plus N01 (reimbursements) and N02 (transparency); each item is mapped to a fix, a test or a named blocker in the [remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md).
+  - Migrations 0009 and 0010 are applied to development and test.
+  - New: an auth DB identity, individual activation, 14-character policy, epoch-bound codes, TOTP two-factor with recovery codes, reauthentication for sensitive actions, encrypted verified backups with a restore drill, a sandboxed offline renderer and verified files.
+  - Billing and ledger fixes: final-invoice ceiling, advance cap, as-of balances, duplicate keys, close gates.
+  - Also added: founder reimbursements and a transparency feed.
+- **Preserved:** existing records (development still holds the same 190 rows), UI, branding, document designs, the React, FastAPI and MySQL modular monolith, and AED 0 software cost. Vitest 5 is a free dev dependency.
+- **Verification (sequential):**
+  - Pytest: 132 passed
+  - Vitest: 23 passed
+  - Playwright: 15 passed
+  - TypeScript, ESLint and the build: clean
+  - `npm audit`: 0
+  - Restore drill: passed for both schemas
+  - App restarted; `verify_founders.py` passed
+- **Backups:** `masara-pre-phase7-20261203-182001.backup` (before) and `masara-masara-post-phase7-20261203-190517.backup` (after), both in `.local/backups` with the key in `.local/private/backup.key`.
+- **Blockers (NO-GO):** B1–B9 in the report.
+  - Founders: activate individual passwords and enrol 2FA.
+  - Accountant: record the tax-policy reference and the cutover date.
+  - Hosting: scanner, off-host backups, ACL on `.local/mysql-data` by its owning account, MySQL release, runtime baseline and production profile.
+  - Founders: accept the residual shared-origin risk and decide on quotation revision drafting.
 
 ## History
 

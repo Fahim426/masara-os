@@ -138,6 +138,9 @@ class ProfileIn(Model):
     quote_terms: Annotated[str, Field(max_length=4000)] = ""
     invoice_terms: Annotated[str, Field(max_length=4000)] = ""
     footer_text: Annotated[str, Field(max_length=200)] = ""
+    # Reference to the accountant-approved tax policy and the first date recorded in MASARA OS.
+    tax_policy_ref: Annotated[str, Field(max_length=200)] = ""
+    cutover_date: Date | None = None
     version: int
 
     @field_validator("email")

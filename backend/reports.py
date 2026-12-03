@@ -108,11 +108,14 @@ def section(title, header, rows, numeric=None):
     return dict(title=title, header=header, rows=[[("" if c is None else c if isinstance(c, str) else str(c)) for c in r] for r in rows], numeric=numeric)
 
 
-def months_between(start: date, end: date, limit=24):
+def months_between(start: date, end: date, limit=36):
+    """Calendar months clipped to the requested dates. Longer ranges are refused, never truncated."""
+    if (end.year - start.year) * 12 + end.month - start.month + 1 > limit:
+        fail(422, f"Monthly reports cover at most {limit} months. Choose a shorter period.")
     cursor, result = start.replace(day=1), []
-    while cursor <= end and len(result) < limit:
+    while cursor <= end:
         last = L.month_bounds(cursor)[1]
-        result.append((cursor, min(last, end)))
+        result.append((max(cursor, start), min(last, end)))
         cursor = last + timedelta(days=1)
     return result
 
@@ -120,13 +123,34 @@ def months_between(start: date, end: date, limit=24):
 # ---------- billing aggregates ----------
 
 
-def issued_invoices_between(db, start, end, inv_type=None):
-    stmt = select(func.coalesce(func.sum(documents.c.total), 0)).where(
-        documents.c.kind == "invoice", documents.c.status == "issued", documents.c.issue_date >= start, documents.c.issue_date <= end
+def billed(db, start, end, column=None, inv_type=None):
+    """Invoices issued in the range (including any voided later), summing ``column``.
+
+    ``amount_due`` is the incremental billing: what the invoice newly charged, after earlier
+    milestone billing and applied advances. ``total`` is the face value. Voids are reported
+    separately in the month of their reversal so earlier months never change."""
+    column = column if column is not None else documents.c.amount_due
+    stmt = select(func.coalesce(func.sum(column), 0)).where(
+        documents.c.kind == "invoice", documents.c.status.in_(("issued", "void")), documents.c.number.is_not(None),
+        documents.c.event_id.is_not(None), documents.c.issue_date >= start, documents.c.issue_date <= end,
     )
     if inv_type:
         stmt = stmt.where(documents.c.inv_type == inv_type)
     return q(db.scalar(stmt))
+
+
+def issued_invoices_between(db, start, end, inv_type=None):
+    """Incremental billing in the range (see ``billed``)."""
+    return billed(db, start, end, inv_type=inv_type)
+
+
+def voided_between(db, start, end):
+    """Incremental billing withdrawn by voids whose reversal is dated in the range."""
+    return q(db.scalar(
+        select(func.coalesce(func.sum(documents.c.amount_due), 0))
+        .select_from(documents.join(events, events.c.reverses == documents.c.event_id))
+        .where(documents.c.kind == "invoice", documents.c.status == "void", events.c.effective_date >= start, events.c.effective_date <= end)
+    ))
 
 
 def credit_notes_between(db, start, end):
@@ -143,7 +167,10 @@ def receipts_between(db, start, end):
 def invoice_rows(db, as_of):
     """Open invoices with ledger balances. The ledger residual of each invoice's receivable line is the truth."""
     found = []
-    for d in (dict(m) for m in db.execute(select(documents).where(documents.c.kind == "invoice", documents.c.status == "issued").order_by(documents.c.issue_date, documents.c.id)).mappings()):
+    stmt = select(documents).where(
+        documents.c.kind == "invoice", documents.c.status.in_(("issued", "void")), documents.c.event_id.is_not(None), documents.c.issue_date <= as_of
+    ).order_by(documents.c.issue_date, documents.c.id)
+    for d in (dict(m) for m in db.execute(stmt).mappings()):
         st = B.invoice_state(db, d, as_of)
         late = max((as_of - d["due_date"]).days, 0) if d["due_date"] and st["balance"] > 0 else 0
         bucket = "current" if late <= 0 else "1-30" if late <= 30 else "31-60" if late <= 60 else "61-90" if late <= 90 else "91+"
@@ -162,9 +189,9 @@ def financial_overview(db, u, p):
     adv = L.control_account(db, "advance")
     held = next((a["balance"] for a in L.account_balances(db, end) if a["id"] == adv["id"]), "0.00")
     cash = s(L.cash_balance(db, end))
-    invoiced = issued_invoices_between(db, start, end)
+    invoiced = issued_invoices_between(db, start, end) - voided_between(db, start, end)
     summary = [
-        card("Invoiced", s(invoiced), note="Billed in the period, including advance invoices"),
+        card("Invoiced", s(invoiced), note="New billing in the period (advance invoices included; prior billing, applied advances and voids deducted)"),
         card("Recognized revenue", pl["total_income"], note="Income accounts of the ledger"),
         card("Cash received", cf["operating"]["inflows"], note="Operating cash inflows"),
         card("Expenses", pl["total_expenses"]),
@@ -185,20 +212,24 @@ def financial_overview(db, u, p):
 def revenue_recognition(db, u, p):
     start, end = p["start"], p["end"]
     rows_, tot = [], [ZERO] * 6
+    tot = [ZERO] * 9
     for a, b in months_between(start, end):
-        inv, adv, cn = issued_invoices_between(db, a, b), issued_invoices_between(db, a, b, "advance"), credit_notes_between(db, a, b)
+        face, inv, adv = billed(db, a, b, documents.c.total), issued_invoices_between(db, a, b), issued_invoices_between(db, a, b, "advance")
+        applied, void, cn = billed(db, a, b, documents.c.advance_applied), voided_between(db, a, b), credit_notes_between(db, a, b)
         rev = Decimal(L.profit_and_loss(db, a, b)["total_income"])
         cash = Decimal(L.cash_flow(db, a, b)["operating"]["inflows"])
         rcv = receipts_between(db, a, b)
-        vals = [inv, adv, cn, rev, cash, rcv]
+        vals = [face, inv, adv, applied, void, cn, rev, cash, rcv]
         tot = [x + y for x, y in zip(tot, vals)]
         rows_.append([a.strftime("%b %Y")] + [s(v) for v in vals])
     rows_.append(["Total"] + [s(v) for v in tot])
-    head = ["Month", "Invoiced (AED)", "of which advances (AED)", "Credit notes (AED)", "Recognized revenue (AED)", "Cash inflows (AED)", "Customer receipts (AED)"]
+    head = ["Month", "Invoice face value (AED)", "New billing (AED)", "of which advances (AED)", "Advances applied (AED)", "Voided (AED)",
+            "Credit notes (AED)", "Recognized revenue (AED)", "Cash inflows (AED)", "Customer receipts (AED)"]
     return dict(
-        summary=[card("Invoiced", s(tot[0])), card("Recognized revenue", s(tot[3])), card("Cash inflows", s(tot[4])), card("Credit notes", s(tot[2]))],
+        summary=[card("New billing", s(tot[1] - tot[4])), card("Recognized revenue", s(tot[6])), card("Cash inflows", s(tot[7])), card("Credit notes", s(tot[5]))],
         sections=[section("By month", head, rows_)],
         notes=[
+            "Face value repeats the contract on a final invoice; new billing deducts earlier milestone billing and applied advances.",
             "Advance invoices are billed but not revenue until earned; they are held as customer advances.",
             "Recognized revenue comes from posted journals, so credit notes and voids are already reflected.",
             "Cash inflows include every operating receipt; customer receipts are the subset recorded through Billing.",
@@ -213,7 +244,7 @@ def pipeline_to_cash(db, u, p):
     acc = db.execute(select(func.count(), func.coalesce(func.sum(documents.c.total), 0)).where(documents.c.kind == "quotation", documents.c.status == "accepted", documents.c.accepted_on <= as_of)).first()
     budgets = db.execute(select(func.count(), func.coalesce(func.sum(projects.c.budget), 0)).where(projects.c.archived == False, projects.c.status.in_(P.ACTIVE))).first()
     floor = date(2000, 1, 1)
-    invoiced = issued_invoices_between(db, floor, as_of) - credit_notes_between(db, floor, as_of)
+    invoiced = issued_invoices_between(db, floor, as_of) - voided_between(db, floor, as_of) - credit_notes_between(db, floor, as_of)
     recognized = Decimal(L.profit_and_loss(db, floor, as_of)["total_income"])
     received = Decimal(L.cash_flow(db, floor, as_of)["operating"]["inflows"])
     rows_ = [
@@ -335,9 +366,10 @@ def outstanding_invoices(db, u, p):
         rows_.append([d["number"], cl.get(d["client_id"], ""), pn.get(d["project_id"], ""), fmt_date(d["issue_date"]), fmt_date(d["due_date"]), s(d["amount_due"]), s(st["settled"]), s(st["balance"]), str(r["late"]), r["bucket"]])
     invoice_total = sum(buckets.values(), ZERO)
     ledger = L.aging(db, "receivable", as_of)
-    other = Decimal(ledger["total"]) - invoice_total
+    invoice_lines = {B.ar_line(db, r["doc"]["event_id"])["id"] for r in invoice_rows(db, as_of) if B.ar_line(db, r["doc"]["event_id"])}
+    other = sum((Decimal(i["residual"]) for i in ledger["items"] if i["id"] not in invoice_lines), ZERO)
     credits = Decimal(ledger["unapplied_total"])
-    ledger_net = Decimal(ledger["total"]) - credits
+    ledger_net = Decimal(L.control_tie_out(db, "receivable", as_of)["ledger"])
     overdue = invoice_total - buckets["current"]
     return dict(
         summary=[card("Outstanding invoices", s(invoice_total)), card("Overdue", s(overdue)), card("Invoices open", str(len(rows_)), "count")] + [card(k, s(v)) for k, v in buckets.items()],
@@ -348,7 +380,7 @@ def outstanding_invoices(db, u, p):
                 ["Less: unapplied customer credits", s(-credits)], ["Receivables per ledger", s(ledger_net)]], numeric=[1]),
         ],
         notes=["Balances are the ledger residual of each invoice, so payments and credit notes are already deducted.",
-               "Receivables per ledger equals the control account balance."],
+               "Receivables per ledger is the receivable control-account balance at the date, computed independently of the invoices."],
         tie_out=dict(invoices=s(invoice_total), other=s(other), credits=s(credits), ledger=s(ledger_net), reconciles=(invoice_total + other - credits) == ledger_net),
     )
 
@@ -376,7 +408,7 @@ def project_profitability_report(db, u, p):
     for pr in db.execute(select(projects).where(projects.c.archived == False).order_by(projects.c.id)).mappings():
         led = ledger.get(pr["id"], {})
         quoted = q(db.scalar(select(func.coalesce(func.sum(documents.c.total), 0)).where(documents.c.kind == "quotation", documents.c.status == "accepted", documents.c.project_id == pr["id"])))
-        invoiced = q(db.scalar(select(func.coalesce(func.sum(documents.c.total), 0)).where(documents.c.kind == "invoice", documents.c.status == "issued", documents.c.project_id == pr["id"], documents.c.issue_date >= start, documents.c.issue_date <= end)))
+        invoiced = q(db.scalar(select(func.coalesce(func.sum(documents.c.amount_due), 0)).where(documents.c.kind == "invoice", documents.c.status == "issued", documents.c.project_id == pr["id"], documents.c.issue_date >= start, documents.c.issue_date <= end)))
         income, costs = Decimal(led.get("income", "0")), Decimal(led.get("costs", "0"))
         budget = q(pr["budget"]) if pr["budget"] is not None else None
         if not (income or costs or invoiced or quoted or pr["status"] in P.ACTIVE):
@@ -388,7 +420,7 @@ def project_profitability_report(db, u, p):
     rows_.append(["Total", "", "", s(totals[0]), s(totals[1]), s(totals[2]), s(totals[3]), s(totals[4]), s(totals[3] - totals[4]), ""])
     return dict(
         summary=[card("Recognized revenue", s(totals[3])), card("Costs", s(totals[4])), card("Margin", s(totals[3] - totals[4])), card("Invoiced", s(totals[2]))],
-        sections=[section("Projects", ["Project", "Client", "Status", "Budget (AED)", "Quoted (AED)", "Invoiced (AED)", "Recognized revenue (AED)", "Costs (AED)", "Margin (AED)", "Margin %"], rows_, numeric=[3, 4, 5, 6, 7, 8, 9])],
+        sections=[section("Projects", ["Project", "Client", "Status", "Budget (AED)", "Quoted (AED)", "New billing (AED)", "Recognized revenue (AED)", "Costs (AED)", "Margin (AED)", "Margin %"], rows_, numeric=[3, 4, 5, 6, 7, 8, 9])],
         notes=["Budget is a planning figure and quoted is the accepted price: neither is revenue. Margin uses posted income less posted project costs."],
     )
 
@@ -437,8 +469,8 @@ def subscriptions_report(db, u, p):
     month = sum((Decimal(r["monthly_estimate"]) for r in active), ZERO)
     return dict(
         summary=[card("Active subscriptions", str(len(active)), "count"), card("Estimated monthly cost", s(month), note="Estimate, not an expense"), card("Estimated annual cost", s(month * 12)),
-                 card("Renewing within 30 days", str(sum(1 for r in active if r["days_left"] <= 30)), "count"), card("Paid to date", s(sum((Decimal(r["paid_total"]) for r in found), ZERO)))],
-        sections=[section("Subscriptions", ["Name", "Vendor", "Category", "Cadence", "Amount (AED)", "Monthly estimate (AED)", "Renewal", "Days left", "Status", "Owner", "Payments recorded", "Paid to date (AED)"], rows_, numeric=[4, 5, 7, 10, 11])],
+                 card("Renewing within 30 days", str(sum(1 for r in active if r["days_left"] <= 30)), "count"), card("Expensed to date", s(sum((Decimal(r["paid_total"]) for r in found), ZERO)))],
+        sections=[section("Subscriptions", ["Name", "Vendor", "Category", "Cadence", "Amount (AED)", "Monthly estimate (AED)", "Renewal", "Days left", "Status", "Owner", "Expenses recorded", "Expensed to date (AED)"], rows_, numeric=[4, 5, 7, 10, 11])],
         notes=["Renewals never create expenses. A payment is recorded only after finance approval and posting."],
     )
 
@@ -565,7 +597,8 @@ def xlsx_bytes(rep) -> bytes:
         names.append(cand)
 
     def cell(ref, value, numeric, style=0):
-        if numeric and isinstance(value, str) and DECIMAL.fullmatch(value):
+        # Excel stores IEEE doubles (15 significant digits); larger amounts stay exact as text.
+        if numeric and isinstance(value, str) and DECIMAL.fullmatch(value) and len(value.lstrip("-").replace(".", "").lstrip("0")) <= 15:
             return f'<c r="{ref}" s="2"><v>{value}</v></c>'
         text_ = escape(str(safe_cell(value)) if value is not None else "")
         return f'<c r="{ref}" t="inlineStr" s="{style}"><is><t xml:space="preserve">{text_}</t></is></c>'

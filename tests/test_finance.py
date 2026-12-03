@@ -419,9 +419,17 @@ def test_founder_permissions(books, admin_db):
     assert history == ["created", "submitted", "returned", "edited", "submitted", "approved", "recorded"]
     assert nora.data(f"/events/{ev['id']}")["request_id"] == req["id"]
     # A finance founder approving their own claim is allowed and disclosed.
+    # Approval needs a receipt or a documented exception; self-approval also needs a justification.
     own = nora.ok("/requests", {"title": "Bank token", "amount": "30.00", "expense_date": "2026-11-05", "category_id": cats["BANK"], "submit": True})
-    decided = nora.ok(f"/requests/{own['id']}/approve", {"version": 2}, status=200)
+    assert nora.post(f"/requests/{own['id']}/approve", {"version": 2, "note": "Bank token renewal"}).status_code == 422
+    nora.ok(f"/requests/{own['id']}/withdraw", {"version": 2}, status=200)
+    own = nora.ok("/requests", {"title": "Bank token", "amount": "30.00", "expense_date": "2026-11-05", "category_id": cats["BANK"],
+                                "receipt_note": "Bank SMS confirmation", "submit": True})
+    assert nora.post(f"/requests/{own['id']}/approve", {"version": 2}).status_code == 422
+    decided = nora.ok(f"/requests/{own['id']}/approve", {"version": 2, "note": "Bank token renewal, receipt by SMS"}, status=200)
     assert decided["self_approved"] is True
+    feed = leila.data("/alerts")["transparency"]
+    assert feed[0]["kind"] == "self_approved" and "Bank token" in feed[0]["summary"]
     # Seat transfer takes effect on the next request; the former holder cannot post.
     with admin_db.begin() as db:
         db.execute(text("UPDATE finance_seat SET holder=3 WHERE id=1"))
@@ -527,7 +535,7 @@ def test_subscriptions_and_renewal_reminders(books, admin_db):
     alert = data["alerts"][0]
     assert alert["days_left"] == 10 and alert["notices"] == [30, 15] and alert["stage"] == "15-day notice"
     with admin_db.connect() as db:
-        assert db.scalar(text("SELECT COUNT(*) FROM renewal_reminders")) == 2
+        assert db.scalar(text("SELECT COUNT(*) FROM renewal_reminders")) == 0  # reads never write
     assert leila.data("/alerts")["renewals"][0]["id"] == sub["id"]
     # Tracking never posts. A payment request goes to finance for approval.
     req = amir.ok(f"/subscriptions/{sub['id']}/request-payment", {"note": "Annual plan"})

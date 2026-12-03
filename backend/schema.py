@@ -5,6 +5,10 @@ from sqlalchemy import (
     Integer as I,
     String as S,
     Boolean,
+    BigInteger,
+    DateTime,
+    JSON,
+    LargeBinary,
     ForeignKey,
     CheckConstraint,
     UniqueConstraint,
@@ -28,6 +32,14 @@ users = table(
     C("active", Boolean, nullable=False),
     C("title", S(60), nullable=False, server_default=""),
     C("password_initial", Boolean, nullable=False, server_default="0"),
+    # Revision 0009: two-factor state, credential epoch and activation.
+    C("mfa_secret", LargeBinary(128)),
+    C("mfa_pending", LargeBinary(128)),
+    C("mfa_enabled", Boolean, nullable=False, server_default="0"),
+    C("mfa_last_step", BigInteger, nullable=False, server_default="0"),
+    C("mfa_recovery", JSON),
+    C("credential_epoch", I, nullable=False, server_default="0"),
+    C("activated_at", DateTime),
 )
 seat = table(
     "finance_seat",
@@ -42,6 +54,8 @@ sessions = table(
     C("csrf", S(64), nullable=False),
     C("created", I, nullable=False),
     C("seen", I, nullable=False),
+    C("stage", S(8), nullable=False, server_default="full"),
+    C("verified_at", I, nullable=False, server_default="0"),
 )
 audit = table(
     "audit_events",
@@ -49,6 +63,8 @@ audit = table(
     C("actor", ForeignKey("users.id")),
     C("action", S(48), nullable=False),
     C("time", I, nullable=False),
+    C("target", S(64), nullable=False, server_default=""),
+    C("detail", S(255), nullable=False, server_default=""),
 )
 limits = table(
     "login_buckets",
@@ -70,4 +86,6 @@ identity_tokens = table(
     C("user_id", ForeignKey("users.id"), primary_key=True, autoincrement=False),
     C("digest", S(64), unique=True, nullable=False),
     C("expires", I, nullable=False),
+    C("purpose", S(12), nullable=False, server_default="reset"),
+    C("epoch", I, nullable=False, server_default="0"),
 )

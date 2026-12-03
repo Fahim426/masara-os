@@ -30,19 +30,41 @@ def cmd(args, **kwargs):
     return subprocess.run(args, check=True, creationflags=HIDDEN, **kwargs)
 
 
+def restrict(path):
+    """Owner-only ACL (Windows): inheritance removed; the workspace account gets full control, plus the
+    account that runs MySQL and the API when it differs (``MASARA_SERVICE_ACCOUNT``, e.g. HOST\\svc-masara).
+    Broad principals such as Authenticated Users and Users lose access."""
+    path.mkdir(parents=True, exist_ok=True)
+    if os.name != "nt":
+        os.chmod(path, 0o700)
+        return
+    principals = [subprocess.check_output(["whoami"], text=True).strip()]
+    if os.environ.get("MASARA_SERVICE_ACCOUNT"):
+        principals.append(os.environ["MASARA_SERVICE_ACCOUNT"])
+    grants = [arg for p in principals for arg in ("/grant:r", p + ":(OI)(CI)F")]
+    # Explicit ACL on the folder only; everything inside inherits it (a recursive grant would leave
+    # files that only had inherited entries with an empty ACL).
+    done = subprocess.run(["icacls", str(path), "/inheritance:r", *grants, "/C", "/Q"], capture_output=True, creationflags=HIDDEN)
+    if done.returncode:
+        # Typically the folder belongs to another account (e.g. the one running MySQL). Never fatal:
+        # run `scripts/local.py harden` as that account or an administrator.
+        print(f"warning: could not restrict {path.name}; run 'scripts/local.py harden' as its owner or an administrator")
+        return False
+    if any(path.iterdir()):
+        subprocess.run(["icacls", str(path / "*"), "/reset", "/T", "/C", "/Q"], capture_output=True, check=False, creationflags=HIDDEN)
+    return True
+
+
+def harden():
+    """Apply the owner-only ACL to every private local folder (safe to repeat)."""
+    for folder in (PRIVATE, DATA, LOCAL / "documents", LOCAL / "backups"):
+        if restrict(folder):
+            print("restricted", folder.relative_to(ROOT))
+
+
 def prepare():
-    PRIVATE.mkdir(parents=True, exist_ok=True)
-    principal = subprocess.check_output(["whoami"], text=True).strip()
-    cmd(
-        [
-            "icacls",
-            str(PRIVATE),
-            "/inheritance:r",
-            "/grant:r",
-            principal + ":(OI)(CI)F",
-        ],
-        stdout=subprocess.DEVNULL,
-    )
+    for folder in (PRIVATE, DATA, LOCAL / "documents", LOCAL / "backups"):
+        restrict(folder)
     config = PRIVATE / "config.json"
     if not config.exists():
         names = ["root", "signing"] + [
@@ -156,11 +178,21 @@ def setup(config=None):
                         {runtime: config[runtime], "signing": secrets.token_hex(32)}
                     )
                 )
+            # Phase 7: a separate sign-in identity and the two-factor secret key.
+            auth = "auth_" + env
+            if auth not in config:
+                config[auth] = secrets.token_hex(32)
+                (PRIVATE / "config.json").write_text(json.dumps(config))
+            profile = json.loads(runtime_path.read_text())
+            if profile.get(auth) != config[auth] or "mfa_key" not in profile:
+                profile[auth] = config[auth]
+                profile.setdefault("mfa_key", secrets.token_hex(32))
+                runtime_path.write_text(json.dumps(profile))
             schema = "masara_phase1_" + env
             c.execute(
                 "CREATE DATABASE IF NOT EXISTS " + schema + " CHARACTER SET utf8mb4"
             )
-            for role in ("runtime", "migration"):
+            for role in ("runtime", "migration", "auth"):
                 user = role + "_" + env
                 c.execute(
                     "CREATE USER IF NOT EXISTS %s@'localhost' IDENTIFIED BY %s",
@@ -176,11 +208,32 @@ def setup(config=None):
             # It applies only to this dedicated workspace instance and resets on restart.
             c.execute("SET GLOBAL log_bin_trust_function_creators = 1")
             cmd([sys.executable, "-m", "alembic", "upgrade", "head"], env=isolated)
+            # Least privilege is re-derived from scratch on every run, so obsolete grants disappear.
+            for account in ("runtime_" + env, "auth_" + env):
+                c.execute("REVOKE ALL PRIVILEGES, GRANT OPTION FROM %s@'localhost'", (account,))
+            c.execute(
+                f"GRANT SELECT (id, email, name, founder, admin, active, title, password_initial, mfa_enabled, activated_at) "
+                f"ON {schema}.users TO %s@'localhost'",
+                ("runtime_" + env,),
+            )
             for table, priv in {
                 "users": "SELECT",
                 "finance_seat": "SELECT",
-                "demo_metrics": "SELECT",
                 "sessions": "SELECT,INSERT,UPDATE,DELETE",
+                "login_buckets": "SELECT,INSERT,UPDATE,DELETE",
+                "audit_events": "INSERT",
+            }.items():
+                c.execute(f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'", ("auth_" + env,))
+            c.execute(
+                f"GRANT UPDATE (mfa_secret, mfa_pending, mfa_enabled, mfa_last_step, mfa_recovery) ON {schema}.users TO %s@'localhost'",
+                ("auth_" + env,),
+            )
+            for routine in ("redeem_reset", "change_password", "touch_session"):
+                c.execute(f"GRANT EXECUTE ON PROCEDURE {schema}.{routine} TO %s@'localhost'", ("auth_" + env,))
+            for table, priv in {
+                "finance_seat": "SELECT",
+                "demo_metrics": "SELECT",
+                "sessions": "SELECT",
                 "login_buckets": "SELECT,INSERT,UPDATE,DELETE",
                 "audit_events": "INSERT",
                 "crm_lock": "SELECT,UPDATE",
@@ -235,7 +288,7 @@ def setup(config=None):
                 "finance_files": "SELECT,INSERT",
                 # Phase 5 billing. Issued documents are frozen by triggers; history is append-only.
                 "company_profile": "SELECT,UPDATE",
-                "documents": "SELECT,INSERT,UPDATE,DELETE",
+                "documents": "SELECT,INSERT,UPDATE",
                 "document_lines": "SELECT,INSERT,UPDATE,DELETE",
                 "payments": "SELECT,INSERT",
                 "payment_allocations": "SELECT,INSERT",
@@ -245,7 +298,7 @@ def setup(config=None):
                     f"GRANT {priv} ON {schema}.{table} TO %s@'localhost'",
                     ("runtime_" + env,),
                 )
-            for routine in ("redeem_reset", "change_password", "post_entry", "close_period"):
+            for routine in ("touch_session", "post_entry", "close_period"):
                 c.execute(
                     f"GRANT EXECUTE ON PROCEDURE {schema}.{routine} TO %s@'localhost'",
                     ("runtime_" + env,),
@@ -259,6 +312,8 @@ if __name__ == "__main__":
         config = json.loads((PRIVATE / "config.json").read_text())
         with db_connect(config) as conn, conn.cursor() as c:
             c.execute("SHUTDOWN")
+    elif sys.argv[1:] == ["harden"]:
+        harden()
     elif sys.argv[1:] == ["migrate"]:
         # Upgrade schemas and refresh grants without re-applying the private-folder ACL
         # (use when the folder's permissions are already managed by the workspace owner).

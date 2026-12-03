@@ -104,7 +104,7 @@ test("billing workflow from lead to reports, with live previews and permissions"
   const figures = async () => {
     const r = await call(page, "GET", `/reports/run/revenue-recognition?start=${today().slice(0, 8)}01&end=${today()}&as_of=${today()}`);
     const card = (l: string) => Number(r.body.summary.find((c: { label: string }) => c.label === l).value);
-    return { recognized: card("Recognized revenue"), cash: card("Cash inflows"), invoiced: card("Invoiced") };
+    return { recognized: card("Recognized revenue"), cash: card("Cash inflows"), invoiced: card("New billing") };
   };
   const before = await figures();
 
@@ -217,9 +217,10 @@ test("billing workflow from lead to reports, with live previews and permissions"
   await page.goto("/admin/reports?report=revenue-recognition");
   await expect(page.getByRole("heading", { name: /Invoiced, recognized revenue and cash/ })).toBeVisible();
   await expect(page.locator(".kpi").filter({ hasText: "Recognized revenue" })).toBeVisible({ timeout: 20000 });
-  // Invoiced 800 advance + 2,450 final; revenue only at the final invoice; cash 800 + 1,650.
+  // New billing: 800 advance + 1,650 due on the final (2,450 restated less the applied advance) = the 2,450 quotation,
+  // counted once (audit H13); revenue only at the final invoice; cash 800 + 1,650.
   const after = await figures();
-  expect(+(after.invoiced - before.invoiced).toFixed(2)).toBe(3250);
+  expect(+(after.invoiced - before.invoiced).toFixed(2)).toBe(2450);
   expect(+(after.recognized - before.recognized).toFixed(2)).toBe(2450);
   expect(+(after.cash - before.cash).toFixed(2)).toBe(2450);
   await pair(page, dir6, "report-revenue-recognition");

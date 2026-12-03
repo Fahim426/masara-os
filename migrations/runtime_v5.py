@@ -5,7 +5,7 @@ into one MetaData and appends ``meetings.project_id``, so queries can join acros
 both modules without editing either frozen snapshot.
 """
 
-from sqlalchemy import Column, ForeignKey, Integer, MetaData
+from sqlalchemy import Column, ForeignKey, Integer, MetaData, String
 from migrations import crm_v4, projects_v5
 
 meta = MetaData()
@@ -27,3 +27,7 @@ time_entries, project_events, project_files = (
     T["project_events"],
     T["project_files"],
 )
+
+# Revision 0009: SHA-256 of each stored attachment, verified on download.
+files.append_column(Column("sha256", String(64)))
+project_files.append_column(Column("sha256", String(64)))

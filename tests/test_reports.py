@@ -68,7 +68,7 @@ def test_golden_figures_and_reconciliation(books, admin_db):
     start, end = today().replace(day=1).isoformat(), today().isoformat()
     ov = nora.data(f"/run/financial-overview?start={start}&end={end}", prefix=R)
     cards = {c["label"]: c["value"] for c in ov["summary"]}
-    assert cards["Invoiced"] == "2499.60"                 # advance 416.60 + final 2,083.00
+    assert cards["Invoiced"] == "2083.00"                 # new billing: advance 416.60 + final due 1,666.40 (H13: face value is not re-billed)
     assert cards["Recognized revenue"] == "2083.00"       # the advance is a liability until earned
     assert cards["Cash received"] == "1416.60"
     assert cards["Receivables outstanding"] == "666.40"
@@ -79,7 +79,8 @@ def test_golden_figures_and_reconciliation(books, admin_db):
 
     rr = nora.data(f"/run/revenue-recognition?start={start}&end={end}", prefix=R)
     total = table(rr, "By month")["rows"][-1]
-    assert total[1:] == ["2499.60", "416.60", "0.00", "2083.00", "1416.60", "1416.60"]
+    # face, new billing, of which advances, advances applied, voided, credit notes, revenue, cash, receipts
+    assert total[1:] == ["2499.60", "2083.00", "416.60", "416.60", "0.00", "0.00", "2083.00", "1416.60", "1416.60"]
 
     out = nora.data(f"/run/outstanding-invoices?as_of={end}", prefix=R)
     rows = table(out, "Open invoices")["rows"]
@@ -88,12 +89,12 @@ def test_golden_figures_and_reconciliation(books, admin_db):
 
     p2c = nora.data(f"/run/pipeline-to-cash?as_of={end}", prefix=R)
     amounts = {r[0]: r[2] for r in table(p2c, "Definitions and amounts")["rows"]}
-    assert amounts["Accepted quotations"] == "2083.00" and amounts["Invoiced (net of credit notes)"] == "2499.60"
+    assert amounts["Accepted quotations"] == "2083.00" and amounts["Invoiced (net of credit notes)"] == "2083.00"
     assert amounts["Recognized revenue"] == "2083.00" and amounts["Cash received"] == "1416.60"
 
     pp = nora.data(f"/run/project-profitability?start={start}&end={end}", prefix=R)
     row = next(r for r in table(pp, "Projects")["rows"] if "Harbour" in r[0])
-    assert (row[4], row[5], row[6], row[8]) == ("2083.00", "2499.60", "2083.00", "2083.00")
+    assert (row[4], row[5], row[6], row[8]) == ("2083.00", "2083.00", "2083.00", "2083.00")
 
     pay = nora.data(f"/run/payments-received?start={start}&end={end}", prefix=R)
     assert {c["label"]: c["value"] for c in pay["summary"]}["Received (excluding reversed)"] == "1416.60"

@@ -14,11 +14,17 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 export function launchOptions(env = process.env, platform = env.MASARA_PDF_PLATFORM || process.platform) {
-  const options = { headless: true, args: [] };
+  // Playwright disables the Chromium sandbox unless chromiumSandbox is true; keep it on.
+  const sandbox = env.MASARA_PDF_NO_SANDBOX !== "1";
+  const options = {
+    headless: true,
+    chromiumSandbox: sandbox,
+    args: ["--disable-extensions", "--disable-background-networking", "--disable-sync", "--no-first-run", "--disable-dev-shm-usage"],
+  };
   if (env.MASARA_PDF_BROWSER_PATH) options.executablePath = env.MASARA_PDF_BROWSER_PATH;
   else if (env.MASARA_PDF_CHANNEL) options.channel = env.MASARA_PDF_CHANNEL;
   else if (platform === "win32") options.channel = "msedge";
-  if (env.MASARA_PDF_NO_SANDBOX === "1") options.args.push("--no-sandbox");
+  if (!sandbox) options.args.push("--no-sandbox");
   return options;
 }
 
@@ -50,9 +56,16 @@ if (!chromium) {
 }
 const browser = await chromium.launch(launchOptions());
 try {
-  const page = await browser.newPage();
-  await page.goto(pathToFileURL(path.resolve(input)).href, { waitUntil: "load" });
-  await page.evaluate(() => document.fonts.ready);
+  const context = await browser.newContext({ javaScriptEnabled: false, offline: true, serviceWorkers: "block" });
+  const page = await context.newPage();
+  const allowed = pathToFileURL(path.resolve(input)).href;
+  // Only the document itself and inline data: resources may load; everything else is refused.
+  await page.route("**/*", (route) => {
+    const url = route.request().url();
+    return url === allowed || url.startsWith("data:") ? route.continue() : route.abort();
+  });
+  await page.goto(allowed, { waitUntil: "load" });
+  await page.waitForLoadState("load");
   await page.pdf({ path: output, preferCSSPageSize: true, printBackground: true, displayHeaderFooter: false });
 } finally {
   await browser.close();

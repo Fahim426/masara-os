@@ -27,11 +27,13 @@ import { Menu } from "../shell/Menu";
 import { useShell } from "../shell/Shell";
 import { Link, navigate, useLocation } from "../shell/router";
 import { Badge, Card, Empty, ErrorState, Skeleton } from "../components/ui/states";
-import { dubaiDate, type Row } from "../crm/model";
+import { dubaiDate, dubaiToday, type Row } from "../crm/model";
 import { Modal } from "../projects/Forms";
 import type { User } from "../data";
 import {
   aed,
+  cleanAmount,
+  validAmount,
   eventLink,
   fin,
   financeLink,
@@ -49,6 +51,7 @@ import {
 import {
   AccountForm,
   CategoryForm,
+  Field,
   RecordRequestForm,
   RequestForm,
   ReverseForm,
@@ -798,7 +801,118 @@ function EventDetail({ id, user, tick, changed, say, onClose, openEvent }: ViewP
 
 // ---------- expense requests ----------
 
-function Requests({ user, tick, openRequest, create }: ViewProps & { create: () => void }) {
+function Requests(props: ViewProps & { create: () => void }) {
+  return (
+    <>
+      <RequestList {...props} />
+      <Reimbursements {...props} />
+    </>
+  );
+}
+
+type OwedItem = { id: number; number: string; effective_date: string; description: string; original: string; residual: string };
+type Owed = { user_id: number; name: string; outstanding: string; reimbursed_to_date: string; items: OwedItem[] };
+
+/** What the company owes each founder for personal payments. Recorded once as an expense; paying it
+ * back (fully or partly) only settles the founder's balance. */
+function Reimbursements({ user, tick, changed, say, accounts }: ViewProps) {
+  const { data, error, retry } = useData<{ founders: Owed[]; total_outstanding: string }>("/reimbursements", user, tick);
+  const [pay, setPay] = useState<Owed>();
+  const [v, setV] = useState({ amount: "", cash_account_id: "", reference: "", date: dubaiToday() });
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState("");
+  const cash = accounts.filter((a) => (a.control === "cash" || a.control === "bank") && a.active);
+  function open(f: Owed) {
+    setPay(f);
+    setProblem("");
+    setV({ amount: f.outstanding, cash_account_id: String(cash.find((a) => a.control === "bank")?.id ?? cash[0]?.id ?? ""), reference: "", date: dubaiToday() });
+  }
+  async function submit() {
+    if (!pay) return;
+    if (!validAmount(v.amount)) return setProblem("Enter a positive amount.");
+    if (Number(cleanAmount(v.amount)) > Number(pay.outstanding)) return setProblem("The amount exceeds what is owed.");
+    setBusy(true);
+    setProblem("");
+    try {
+      const r = await fin<{ number: string; outstanding: string }>("/reimbursements", user, "POST", {
+        user_id: pay.user_id, date: v.date, cash_account_id: Number(v.cash_account_id), amount: cleanAmount(v.amount), reference: v.reference.trim(),
+      });
+      say(`Reimbursement ${r.number} recorded. Still owed to ${pay.name}: AED ${aed(r.outstanding)}.`);
+      setPay(undefined);
+      changed();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card title="Founder reimbursements" sub="Personal payments recorded as owed to each founder, and what has been paid back." badge={<Badge kind="live">Live</Badge>} className="flush">
+      {error ? (
+        <ErrorState message={error} retry={retry} />
+      ) : !data ? (
+        <Skeleton className="list" />
+      ) : (
+        <div className="table-scroll">
+          <table className="data">
+            <thead>
+              <tr>
+                <th>Founder</th>
+                <th className="hide-sm">Open items</th>
+                <th className="num hide-sm">Reimbursed to date</th>
+                <th className="num">Owed (AED)</th>
+                {user.canWriteFinance && <th aria-label="Actions" />}
+              </tr>
+            </thead>
+            <tbody>
+              {data.founders.map((f) => (
+                <tr key={f.user_id}>
+                  <td>{f.name}</td>
+                  <td className="hide-sm">
+                    {f.items.length ? f.items.map((i) => `${i.number} · AED ${aed(i.residual)}`).join(", ") : <span className="muted">None</span>}
+                  </td>
+                  <td className="num hide-sm">{aed(f.reimbursed_to_date)}</td>
+                  <td className="num">{aed(f.outstanding)}</td>
+                  {user.canWriteFinance && (
+                    <td className="row-actions">
+                      {Number(f.outstanding) > 0 && (
+                        <button className="btn" onClick={() => open(f)}>
+                          <HandCoins size={16} aria-hidden /> Reimburse
+                        </button>
+                      )}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {pay && (
+        <Modal title={"Reimburse " + pay.name} onClose={() => setPay(undefined)} busy={busy}>
+          <form className="form-grid" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+            <p className="wide muted">Owed: AED {aed(pay.outstanding)}. A partial amount settles the oldest items first.</p>
+            <Field label="Amount (AED)" required><input inputMode="decimal" value={v.amount} onChange={(e) => setV({ ...v, amount: e.target.value })} required /></Field>
+            <Field label="Date" required><input type="date" value={v.date} max={dubaiToday()} onChange={(e) => setV({ ...v, date: e.target.value })} required /></Field>
+            <Field label="Paid from" required>
+              <select value={v.cash_account_id} onChange={(e) => setV({ ...v, cash_account_id: e.target.value })} required>
+                {cash.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Reference" required hint="Bank transfer or cash voucher reference."><input value={v.reference} maxLength={80} onChange={(e) => setV({ ...v, reference: e.target.value })} required /></Field>
+            {problem && <p className="form-error wide" role="alert">{problem}</p>}
+            <div className="form-actions wide">
+              <button type="button" className="btn" onClick={() => setPay(undefined)} disabled={busy}>Cancel</button>
+              <button className="btn primary" disabled={busy}>{busy ? "Recording…" : "Record reimbursement"}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </Card>
+  );
+}
+
+function RequestList({ user, tick, openRequest, create }: ViewProps & { create: () => void }) {
   const path = useLocation();
   const initial = new URLSearchParams(path.split("?")[1] || "").get("status") || (user.canWriteFinance ? "submitted" : "mine");
   const [filter, setFilter] = useState(initial);

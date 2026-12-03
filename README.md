@@ -87,14 +87,28 @@ The browser suite empties the finance tables of the isolated test schema before 
 ## Founder accounts, backups and release checks
 
 ```powershell
-.venv\Scripts\python.exe scripts/backup.py before-change     # mysqldump of both schemas into .local/backups
+.venv\Scripts\python.exe scripts/backup.py before-change     # encrypted, verified archive of both schemas and the PDF cache
+.venv\Scripts\python.exe scripts/restore_check.py --env development   # isolated restore drill with reconciliation
 $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe scripts/onboard_founders.py        # idempotent: four founders, retire the rest, seat = Shahin
 .venv\Scripts\python.exe scripts/verify_founders.py         # live login and permission check against https://127.0.0.1:8443
+.venv\Scripts\python.exe -m backend.recovery --activate shahin@masaraai.com   # individual activation code (private file)
+.venv\Scripts\python.exe -m backend.recovery fahim@masaraai.com              # recovery code; --reset-mfa clears an authenticator
+.venv\Scripts\python.exe scripts/local.py harden            # owner-only ACLs on .local folders (set MASARA_SERVICE_ACCOUNT if needed)
 .venv\Scripts\python.exe scripts/preflight.py               # production gate; exits 1 while blockers remain
 ```
 
-`scripts/local.py migrate` applies migration 0008 (`users.title`, `users.password_initial`, the `change_password` procedure). Preflight lists every active account that still has the initial password, any technical admin and any wrong seat holder; it is expected to fail until the founders have changed their passwords. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
+`scripts/local.py migrate` applies migrations up to 0010:
+- 0009: separate auth identity, two-factor, credential epoch, issued-document triggers, file hashes and seat checks
+- 0010: tax-policy reference and cutover date
+
+Until a founder activates an individual password, only Settings works for them. Preflight checks:
+- the exact four-founder roster and the seat holder
+- activation and two-factor for every founder
+- the recorded tax policy and cutover date
+- the scanner, backup key and production profile
+
+It is expected to fail until the founder, accountant and hosting steps in the [Phase 7 report](docs/CONSOLIDATED_REMEDIATION_REPORT.md#remaining-blockers) are done. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
 
 ## Finance database notes
 

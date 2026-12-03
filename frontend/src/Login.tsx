@@ -7,7 +7,8 @@ const route = (name: string) => "/admin/" + name.toLowerCase();
 export function Login() {
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [show, setShow] = useState(false);
+    [show, setShow] = useState(false),
+    [second, setSecond] = useState(false);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
@@ -15,14 +16,21 @@ export function Login() {
     const fields = new FormData(e.currentTarget);
     try {
       const { csrf } = await api<{ csrf: string }>("auth/challenge");
-      await api("auth/login", {
+      const r = await api<{ ok: boolean; mfa?: boolean }>(second ? "auth/mfa" : "auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
         body: JSON.stringify(Object.fromEntries(fields)),
       });
+      if (r.mfa) {
+        setSecond(true);
+        setBusy(false);
+        return;
+      }
       location.replace(route("Dashboard"));
     } catch (err) {
-      setError((err as Error).message);
+      const message = (err as Error).message;
+      setError(second && message.startsWith("Email or password") ? "The code is not valid, or the sign-in expired. Try again." : message);
+      if (second && message.startsWith("Email or password")) setSecond(false);
       setBusy(false);
     }
   }
@@ -55,7 +63,20 @@ export function Login() {
         </div>
         <h2>Welcome back</h2>
         <p>Sign in with your Masara founder account.</p>
-        <form onSubmit={submit}>
+        {second ? (
+        <form onSubmit={submit} key="mfa">
+          <label>
+            Authenticator code
+            <div className="input">
+              <KeyRound size={17} />
+              <input name="code" autoComplete="one-time-code" inputMode="text" maxLength={20} required autoFocus placeholder="6-digit code or recovery code" />
+            </div>
+          </label>
+          {error && <p role="alert">{error}</p>}
+          <Button disabled={busy}>{busy ? "Checking…" : "Verify"}</Button>
+        </form>
+        ) : (
+        <form onSubmit={submit} key="password">
           <label>
             Email address
             <div className="input">
@@ -91,6 +112,7 @@ export function Login() {
           {error && <p role="alert">{error}</p>}
           <Button disabled={busy}>{busy ? "Signing in…" : "Sign in"}</Button>
         </form>
+        )}
         <small>Access is limited to invited accounts.</small>
         <p>
           <a className="resetlink" href="/admin/reset">

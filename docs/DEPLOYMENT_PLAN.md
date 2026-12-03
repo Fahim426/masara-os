@@ -46,6 +46,29 @@ During the release window, snapshot config/data, quiesce ERP writes for incompat
 
 On route regression revert only the ERP edge change and verify public baselines. On application failure stop new ERP writes/jobs, preserve logs and record the last committed source/number. Roll back to a binary compatible with the current schema when possible. Prefer an additive forward fix after irreversible data migrations. Restoring an earlier backup over accepted postings could lose official transactions. Restore into a new isolated environment, reconcile the intervening events with finance, approve cutover and retain the failed environment for evidence. Never reuse an issued number.
 
+### Phase 7 production prerequisites
+
+`scripts/preflight.py` must exit 0 on the production host. The deployment shape is unchanged: ERP at `masaraai.com/admin`, API at `masaraai.com/api/erp/v1`, no subdomain.
+
+1. **Profile.** Create `.local/private/production-runtime.json` (never committed) with:
+   - `origin`: `https://masaraai.com`
+   - `hosts`: `["masaraai.com"]`
+   - `db_host` and `db_port`
+   - `trusted_proxies`: the edge addresses only
+   - `mfa_key`: 32 random bytes, hex
+   - `runtime_production` and `auth_production` credentials
+
+   `MASARA_ENV=production` refuses to start without these, then enables HSTS and mandatory two-factor for the finance seat.
+2. **Founders.** Each founder activates an individual password and enrols two-factor. Shahin holds the seat.
+3. **Statutory values.** The accountant-approved tax-policy reference and the cutover date are recorded in the company profile. Invoice issue is blocked in production until they are.
+4. **Host baseline.** A malware scanner is installed. MySQL runs on a supported release, re-verified with the full suite and restore drill. Node, Python and Edge or Chromium are patched. MySQL and the API run as a dedicated service account named in `MASARA_SERVICE_ACCOUNT`, and `scripts/local.py harden` has been run.
+5. **Backups.** `scripts/backup.py` is scheduled, with the archives and `backup.key` copied off-host under separate custody. `scripts/restore_check.py` is rehearsed and its timings recorded.
+6. **Shared origin.** The founders and the website owner accept the residual risk in the [remediation report](CONSOLIDATED_REMEDIATION_REPORT.md#residual-shared-origin-risk) and enforce on masaraai.com:
+   - no third-party scripts
+   - no service worker
+   - a strict CSP
+   - edge routing of `/admin` and `/api/erp/v1` only to the ERP
+
 ## Backups and disaster recovery
 
 Proposed targets for founder approval are **RPO ≤ 15 minutes** and **RTO ≤ 4 hours** for both ledger and evidence. RPO measures the newest consistent recoverable DB/file point. RTO runs from declared outage to approved usable service. Confirm retention, residency, cost, recovery custody and feasibility with the hosting owner.

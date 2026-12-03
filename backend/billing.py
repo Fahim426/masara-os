@@ -18,6 +18,7 @@ frozen at issue is the single source for previews and PDFs.
 
 import hashlib
 import json
+import os
 import re
 from datetime import date, timedelta
 from decimal import Decimal
@@ -41,7 +42,7 @@ from migrations.runtime_v7 import (
     payments,
     projects,
 )
-from .config import LOCAL, PREFIX, engine
+from .config import DOCUMENTS, LOCAL, PREFIX, PRODUCTION, engine
 from .crm import event as crm_event, fail, insert, now, out, today, touch
 from .schema import users
 from .security import identity, record
@@ -55,9 +56,11 @@ from .numwords import dirhams_in_words
 router = APIRouter(prefix=PREFIX + "/billing")
 PREFIX_COL = {"quotation": "quote_prefix", "invoice": "invoice_prefix", "receipt": "receipt_prefix", "credit_note": "credit_prefix"}
 SERIES = {"quotation": "QUO", "invoice": "INV", "receipt": "RCT", "credit_note": "CRN"}
-PDF_DIR = LOCAL / "documents"
+PDF_DIR = DOCUMENTS  # per environment: .local/documents/<env>/<id>.pdf
 HTML_HEADERS = {
-    "Content-Security-Policy": "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'",
+    # Strict document policy: no scripts, no network, embeddable only by ERP pages (sandboxed iframe).
+    "Content-Security-Policy": "default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+    "X-Frame-Options": "SAMEORIGIN",
     "X-Content-Type-Options": "nosniff",
 }
 
@@ -184,6 +187,20 @@ def check_links(db, b):
     for table, value, label in ((enquiries, b.enquiry_id, "enquiry"), (projects, b.project_id, "project"), (leads, b.lead_id, "lead"), (clients, b.client_id, "client")):
         if value and not db.scalar(select(table.c.id).where(table.c.id == value)):
             fail(422, f"Unknown {label}")
+    check_project_party(db, b.project_id, b.client_id, b.lead_id)
+
+
+def check_project_party(db, project_id, client_id, lead_id=None):
+    """A project may only be billed to its own client (or, before conversion, its own lead)."""
+    if not project_id:
+        return
+    pr = db.execute(select(projects.c.client_id, projects.c.lead_id).where(projects.c.id == project_id)).first()
+    if pr is None:
+        fail(422, "Unknown project")
+    if client_id and pr.client_id and pr.client_id != client_id:
+        fail(422, "The project belongs to a different client")
+    if not client_id and lead_id and pr.lead_id and pr.lead_id != lead_id:
+        fail(422, "The project belongs to a different lead")
 
 
 def next_doc_number(db, kind, d: date):
@@ -209,25 +226,29 @@ def ar_line(db, event_id):
     return None
 
 
-def credited_total(db, invoice_id):
+def credited_total(db, invoice_id, as_of=None):
+    cut = [documents.c.issue_date <= as_of] if as_of else []
     return q(
         db.scalar(
             select(func.coalesce(func.sum(documents.c.total), 0)).where(
-                documents.c.parent_id == invoice_id, documents.c.kind == "credit_note", documents.c.status == "issued"
+                documents.c.parent_id == invoice_id, documents.c.kind == "credit_note", documents.c.status == "issued", *cut
             )
         )
     )
 
 
-def invoice_state(db, d, today_=None):
-    """Derived collection status. The ledger residual on the invoice's receivable line is the truth."""
-    today_ = today_ or today()
-    if d["status"] == "void":
+def invoice_state(db, d, as_of=None):
+    """Derived collection status. The ledger residual on the invoice's receivable line is the truth.
+
+    With ``as_of`` the balance is the residual at that date (allocations, credits and a void's
+    reversal dated later are excluded), so historical reports do not use present-day figures."""
+    today_ = as_of or today()
+    if d["status"] == "void" and not (as_of and d["event_id"]):
         return dict(state="void", balance=ZERO, settled=ZERO, overdue_days=0, credited=ZERO)
     if d["status"] == "draft":
         return dict(state="draft", balance=q(d["amount_due"]), settled=ZERO, overdue_days=0, credited=ZERO)
     line = ar_line(db, d["event_id"])
-    balance = q(L.residual(db, line["id"])) if line else ZERO
+    balance = q(L.residual(db, line["id"], as_of)) if line else ZERO
     due = q(d["amount_due"])
     late = (today_ - d["due_date"]).days if d["due_date"] and balance > 0 else 0
     if balance <= 0:
@@ -238,7 +259,7 @@ def invoice_state(db, d, today_=None):
         state = "partial"
     else:
         state = "issued"
-    return dict(state=state, balance=balance, settled=due - balance, overdue_days=max(late, 0), credited=credited_total(db, d["id"]))
+    return dict(state=state, balance=balance, settled=due - balance, overdue_days=max(late, 0), credited=credited_total(db, d["id"], as_of))
 
 
 def issued_invoices(db, parent_id):
@@ -419,10 +440,13 @@ def get_profile(ctx=Depends(reader)):
     db, u = ctx
     p = profile(db)
     p["updated_at"] = p["updated_at"].isoformat() if p["updated_at"] else None
+    p["cutover_date"] = p["cutover_date"].isoformat() if p["cutover_date"] else None
     p["warnings"] = [
         m for m, bad in (
             ("Bank details are missing from quotations and invoices", not bank_rows(p)),
             ("Phone and email are missing from the document header", not (p["phone"] or p["email"])),
+            ("No accountant-approved tax policy reference is recorded; production invoicing stays blocked", not p["tax_policy_ref"]),
+            ("No cutover date is recorded; production invoicing stays blocked", not p["cutover_date"]),
         ) if bad
     ]
     return p
@@ -435,13 +459,13 @@ def put_profile(b: bm.ProfileIn, request: Request):
             fail(409, "This record changed. Refresh before saving.")
         db.execute(
             company_profile.update().where(company_profile.c.id == 1).values(
-                **b.model_dump(exclude={"version"}), updated_at=now(), updated_by=u["id"], version=company_profile.c.version + 1
+                **b.model_dump(exclude={"version"}, exclude_unset=True), updated_at=now(), updated_by=u["id"], version=company_profile.c.version + 1
             )
         )
         audit(db, u, "profile.updated")
         return {"ok": True, "version": b.version + 1}
 
-    return write(request, b, run, keyed=False)
+    return write(request, b, run, keyed=False, fresh=True)
 
 
 def visible(stmt):
@@ -592,23 +616,43 @@ def download_pdf(i: int, inline: bool = False, ctx=Depends(reader)):
     d = doc_row(db, i)
     snap = current_snapshot(db, d)
     safe = re.sub(r"[^A-Za-z0-9._-]+", "_", d["number"] or f"draft-{i}")
+    page = docrender.render_html(snap)
+    db.commit()  # release the read snapshot before any wait on the renderer
     if d["status"] == "draft":
-        pdf = docrender.render_pdf(docrender.render_html(snap))
+        pdf = docrender.render_pdf(page)
     else:
-        path, pdf = PDF_DIR / f"{i}.pdf", None
-        if path.exists() and d["pdf_sha256"] and hashlib.sha256(path.read_bytes()).hexdigest() == d["pdf_sha256"]:
-            pdf = path.read_bytes()
-        if pdf is None:
-            pdf = docrender.render_pdf(docrender.render_html(snap))
-            if not d["pdf_sha256"]:
-                PDF_DIR.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(pdf)
-                db.execute(documents.update().where(documents.c.id == i).values(pdf_sha256=hashlib.sha256(pdf).hexdigest()))
-    audit(db, u, "document.pdf")
+        pdf = cached_pdf(db, u, d, page)
+    record(db, "document.pdf", u["id"], f"document:{i}", d["number"] or "draft")
     return Response(
         pdf, media_type="application/pdf",
         headers={"Content-Disposition": f"{'inline' if inline else 'attachment'}; filename={safe}.pdf", "X-Content-Type-Options": "nosniff"},
     )
+
+
+def cached_pdf(db, u, d, page):
+    """Serve the exact bytes that were verified. First render is published atomically and its
+    digest recorded; a cached file that no longer matches is quarantined and re-rendered."""
+    i, expected = d["id"], d["pdf_sha256"]
+    path = PDF_DIR / f"{i}.pdf"
+    if path.exists():
+        data = path.read_bytes()
+        if expected and hashlib.sha256(data).hexdigest() == expected:
+            return data
+        quarantine = PDF_DIR / "quarantine"
+        quarantine.mkdir(parents=True, exist_ok=True)
+        os.replace(path, quarantine / f"{i}-{now().strftime('%Y%m%d%H%M%S')}.pdf")
+        record(db, "document.pdf.quarantined", u["id"], f"document:{i}", "cached bytes did not match the recorded digest")
+    pdf = docrender.render_pdf(page)
+    PDF_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = PDF_DIR / f".{i}.{os.getpid()}.tmp"
+    tmp.write_bytes(pdf)
+    os.replace(tmp, path)
+    digest = hashlib.sha256(pdf).hexdigest()
+    if digest != expected:
+        db.execute(documents.update().where(documents.c.id == i).values(pdf_sha256=digest))
+        if expected:
+            record(db, "document.pdf.rerendered", u["id"], f"document:{i}", "issued snapshot re-rendered; snapshot hash unchanged")
+    return pdf
 
 
 # ---------- drafts ----------
@@ -737,6 +781,16 @@ def discard_draft(i: int, request: Request):
 # ---------- quotation workflow ----------
 
 
+def family_accepted(db, d):
+    """One binding agreement per quotation family: nothing more is issued or revised once one is accepted."""
+    db.execute(select(documents.c.id).where(documents.c.group_id == d["group_id"]).with_for_update()).all()
+    accepted = db.scalar(
+        select(documents.c.number).where(documents.c.group_id == d["group_id"], documents.c.status == "accepted", documents.c.id != d["id"])
+    )
+    if accepted:
+        fail(409, f"Quotation {accepted} was already accepted. Agree a change of scope as a new quotation.")
+
+
 def issue_quotation(db, u, d, b):
     lines = doc_lines(db, d["id"])
     if not lines:
@@ -748,6 +802,7 @@ def issue_quotation(db, u, d, b):
     due = d["due_date"] or issue + timedelta(days=p["quote_valid_days"])
     if due < issue:
         fail(422, "The validity date cannot be before the quotation date")
+    family_accepted(db, d)
     root = doc_row(db, d["group_id"])
     base = root["number"] or next_doc_number(db, "quotation", issue)
     number = base if d["id"] == d["group_id"] else f"{base}-R{d['revision']}"
@@ -817,6 +872,7 @@ def accept_quotation(i: int, b: bm.AcceptIn, request: Request):
             fail(422, "The acceptance date cannot be in the future")
         if b.accepted_on < d["issue_date"]:
             fail(422, "The acceptance date cannot be before the quotation date")
+        family_accepted(db, d)
         cid = ensure_client(db, u, d)
         values = dict(
             status="accepted", accepted_by_name=b.accepted_by_name, accepted_on=b.accepted_on, accepted_note=b.note,
@@ -834,6 +890,9 @@ def accept_quotation(i: int, b: bm.AcceptIn, request: Request):
             P.add_member(db, u, pid, u["id"], "Project lead", quiet=True)
             values["project_id"] = pid
         db.execute(documents.update().where(documents.c.id == i).values(**values))
+        for draft_id in db.scalars(select(documents.c.id).where(documents.c.group_id == d["group_id"], documents.c.status == "draft")).all():
+            db.execute(documents.update().where(documents.c.id == draft_id).values(status="void", closed_reason="Superseded by acceptance", updated_at=now()))
+            devent(db, u, draft_id, "draft.discarded", f"Pending revision closed: {d['number']} was accepted")
         if d["lead_id"]:
             crm_event(db, u, "quotation.accepted", f"Quotation {d['number']} accepted by {b.accepted_by_name}", lead_id=d["lead_id"], client_id=cid)
         devent(db, u, i, "accepted", f"Accepted by {b.accepted_by_name} on {fmt(b.accepted_on)}")
@@ -865,6 +924,7 @@ def revise_quotation(i: int, request: Request):
         d = doc_row(db, i, "quotation", lock=True)
         if d["status"] not in ("issued", "rejected"):
             fail(409, "Only a current issued or declined quotation can be revised")
+        family_accepted(db, d)
         if db.scalar(select(documents.c.id).where(documents.c.group_id == d["group_id"], documents.c.status == "draft")):
             fail(409, "A draft revision already exists")
         newest = db.scalar(select(func.max(documents.c.revision)).where(documents.c.group_id == d["group_id"]))
@@ -896,6 +956,19 @@ def final_exists(db, d):
     )
 
 
+def statutory_gate(p, issue):
+    """Production invoicing needs the founders' recorded tax-policy reference and cutover date.
+
+    The policy itself is not decided here; this only refuses to issue tax documents before one
+    is recorded, and before the cutover date (earlier history belongs to the previous books)."""
+    if not PRODUCTION:
+        return
+    if not p["tax_policy_ref"] or not p["cutover_date"]:
+        fail(409, "Record the accountant-approved tax policy reference and the cutover date in the company profile before issuing invoices")
+    if issue < p["cutover_date"]:
+        fail(422, "The invoice date is before the MASARA OS cutover date")
+
+
 def issue_invoice(db, u, d, b):
     lines = doc_lines(db, d["id"])
     if not lines:
@@ -907,6 +980,7 @@ def issue_invoice(db, u, d, b):
     due = d["due_date"] or issue + timedelta(days=p["payment_terms_days"])
     if due < issue:
         fail(422, "The due date cannot be before the invoice date")
+    statutory_gate(p, issue)
     cp = L.customer_for_client(db, d["client_id"])
     net = q(d["total"])
     if d["parent_id"]:
@@ -916,10 +990,18 @@ def issue_invoice(db, u, d, b):
         if d["inv_type"] == "final":
             if final_exists(db, d):
                 fail(409, "A final invoice was already issued for this quotation")
+            if net != q(parent["total"]):
+                fail(
+                    409,
+                    f"A final invoice restates the accepted quotation total of AED {s(parent['total'])} "
+                    f"(this draft totals AED {s(net)}). Earlier invoices and advances are deducted automatically. "
+                    "Agree any change of scope as a new quotation.",
+                )
         else:
             remaining = Decimal(billing_plan(db, parent)["remaining"])
             if net > remaining:
                 fail(409, f"Only AED {s(remaining)} remains to bill on {parent['number']}")
+    check_project_party(db, d["project_id"], d["client_id"])
     prior, apply, due_amount = figures(db, d, net, cp, q(d["advance_applied"]))
     revenue = net - prior
     adv, ar, rev = L.control_account(db, "advance"), L.control_account(db, "receivable"), L.by_code(db, "4000")
@@ -983,7 +1065,7 @@ def void_invoice(i: int, b: bm.VoidIn, request: Request):
         audit(db, u, "invoice.voided")
         return {"id": i, "reversal": ev["number"]}
 
-    return write(request, [i, b], run)
+    return write(request, [i, b], run, fresh=True)
 
 
 # ---------- payments ----------
@@ -1031,7 +1113,7 @@ def record_payment(b: bm.PaymentIn, request: Request):
         number = next_doc_number(db, "receipt", b.date)
         ev = L.post(
             db, u, "receipt", b.date, rows_, description=f"Payment {number} · {cp['name']}", reference=b.reference or number,
-            dedupe_base=f"receipt|acct{cash['id']}|{b.reference}" if b.reference else f"receipt|{number}",
+            dedupe_base=f"receipt|acct{cash['id']}|{b.reference}" if b.reference else None,
             counterparty_id=cp_id, cash_account_id=cash["id"], treatment="received", payload=jsonable_encoder(b),
         )
         pid = insert(
@@ -1104,7 +1186,7 @@ def reverse_payment(i: int, b: bm.VoidIn, request: Request):
         audit(db, u, "payment.reversed")
         return {"id": i, "reversal": ev["number"]}
 
-    return write(request, [i, b], run)
+    return write(request, [i, b], run, fresh=True)
 
 
 # ---------- credit notes ----------
@@ -1131,6 +1213,17 @@ def create_credit_note(b: bm.CreditIn, request: Request):
         if net > creditable:
             fail(409, f"At most AED {s(max(creditable, ZERO))} can still be credited on {inv['number']}")
         cp = inv["counterparty_id"]
+        if inv["inv_type"] == "advance":
+            # Only the part of the advance that is still unearned can be credited back to the customer.
+            unearned = min(L.advance_balance(db, cp), L.advance_balance(db, cp, b.date))
+            if inv["parent_id"]:
+                unearned = min(unearned, Decimal(billing_plan(db, doc_row(db, inv["parent_id"]))["advance_unapplied"]))
+            if net > unearned:
+                fail(
+                    409,
+                    f"Only AED {s(max(unearned, ZERO))} of this advance is still unearned. The earned part was applied to an invoice; "
+                    "credit that invoice instead.",
+                )
         ar = L.control_account(db, "receivable")
         credit_account = L.control_account(db, "advance") if inv["inv_type"] == "advance" else L.by_code(db, "4000")
         number = next_doc_number(db, "credit_note", b.date)

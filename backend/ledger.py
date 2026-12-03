@@ -246,6 +246,16 @@ def next_number(db):
     return f"FN-{n:06d}"
 
 
+AUTO_KEYED = ("income", "expense", "receipt", "payment", "transfer")
+
+
+def auto_key(kind, rows, counterparty_id, cash_account_id, d):
+    """Fingerprint of a reference-less cash or credit event: same kind, party, account, amount and day."""
+    amount = s(sum((l.debit for l in rows), ZERO))
+    accounts_ = ",".join(sorted(str(l.account_id) for l in rows))
+    return f"auto|{kind}|{counterparty_id or '-'}|{cash_account_id or accounts_}|{amount}|{d.isoformat()}"
+
+
 def dedupe(db, base):
     """Business uniqueness that survives a reversal: a reversed record frees its reference."""
     if not base:
@@ -260,6 +270,9 @@ def dedupe(db, base):
         )
         live = [r for r in found if r.id not in reversed_ids]
         if live:
+            if base.startswith("auto|"):
+                fail(409, f"An identical transaction (same party, account, amount and date) was already recorded as {live[0].number}. "
+                          "If this is a separate transaction, enter its bank or voucher reference.")
             fail(409, f"This reference was already recorded as {live[0].number}")
     return f"{base}|{len(found)}"
 
@@ -359,6 +372,8 @@ def post(
         fail(422, "Unsupported source document")
     ensure_period(db, d)
     total = check_lines(db, kind, rows)
+    if not dedupe_base and kind in AUTO_KEYED and not reverses:
+        dedupe_base = auto_key(kind, rows, counterparty_id, cash_account_id, d)
     key = dedupe(db, dedupe_base)
     number = next_number(db)
     event_id = insert(
@@ -429,20 +444,21 @@ def entry_lines(db, event_id):
 # ---------- open items and settlement ----------
 
 
-def applied_subquery():
+def applied_subquery(as_of=None):
     effect = case((settlements.c.reverses.is_(None), settlements.c.amount), else_=-settlements.c.amount)
+    cut = [settlements.c.effective_date <= as_of] if as_of else []
     both = union_all(
-        select(settlements.c.debit_line.label("line_id"), effect.label("effect")),
-        select(settlements.c.credit_line.label("line_id"), effect.label("effect")),
+        select(settlements.c.debit_line.label("line_id"), effect.label("effect")).where(*cut),
+        select(settlements.c.credit_line.label("line_id"), effect.label("effect")).where(*cut),
     ).subquery()
     return (
         select(both.c.line_id, func.sum(both.c.effect).label("applied")).group_by(both.c.line_id).subquery()
     )
 
 
-def residual(db, line_id):
+def residual(db, line_id, as_of=None):
     l = db.execute(select(lines.c.debit, lines.c.credit).where(lines.c.id == line_id)).first()
-    a = applied_subquery()
+    a = applied_subquery(as_of)
     applied = db.scalar(select(a.c.applied).where(a.c.line_id == line_id)) or ZERO
     return q(l.debit + l.credit - applied)
 
@@ -494,7 +510,7 @@ def settle(db, u, debit_line, credit_line, amount, d: date, event_id=None):
         fail(422, "Future-dated allocations are not allowed")
     ensure_period(db, d)
     for item in (dl, cl):
-        left = residual(db, item["id"])
+        left = capacity(db, item["id"], d)
         if amount > left:
             fail(409, f"Only AED {s(left)} remains open on that item")
     return insert(
@@ -510,9 +526,25 @@ def settle(db, u, debit_line, credit_line, amount, d: date, event_id=None):
     )
 
 
+def capacity(db, line_id, d: date):
+    """Open amount available to a new allocation dated ``d``: the smallest residual at ``d`` and at
+    every later allocation date, so a backdated allocation never over-settles an intervening date."""
+    later = set(
+        db.scalars(
+            select(settlements.c.effective_date).where(
+                or_(settlements.c.debit_line == line_id, settlements.c.credit_line == line_id),
+                settlements.c.effective_date > d,
+            )
+        )
+    )
+    return min([residual(db, line_id, d), residual(db, line_id)] + [residual(db, line_id, x) for x in later])
+
+
 def compensate(db, u, settlement, d: date, event_id=None):
     if d < settlement["effective_date"]:
         fail(422, "A compensating allocation cannot predate the original")
+    if d > today():
+        fail(422, "Future-dated allocations are not allowed")
     ensure_period(db, d)
     return insert(
         db,
@@ -528,8 +560,8 @@ def compensate(db, u, settlement, d: date, event_id=None):
     )
 
 
-def open_items(db, control, counterparty_id=None, include_zero=False):
-    a = applied_subquery()
+def open_items(db, control, counterparty_id=None, include_zero=False, as_of=None):
+    a = applied_subquery(as_of)
     remaining = (lines.c.debit + lines.c.credit - func.coalesce(a.c.applied, 0)).label("residual")
     stmt = (
         select(
@@ -560,6 +592,8 @@ def open_items(db, control, counterparty_id=None, include_zero=False):
     )
     if counterparty_id:
         stmt = stmt.where(lines.c.counterparty_id == counterparty_id)
+    if as_of:
+        stmt = stmt.where(entries.c.effective_date <= as_of)
     if not include_zero:
         stmt = stmt.where(remaining != 0)
     out = []
@@ -580,7 +614,7 @@ def aging(db, control, as_of: date):
     buckets = ["current", "1-30", "31-60", "61-90", "91+"]
     totals = {b: ZERO for b in buckets}
     items, unapplied = [], []
-    for item in open_items(db, control):
+    for item in open_items(db, control, as_of=as_of):
         amount = Decimal(item["residual"])
         if item["side"] != owed_side:
             unapplied.append(item)
@@ -714,6 +748,20 @@ def recognized_months(db, schedule_id):
     return {p["month"] for p in found if p}
 
 
+def unrecognized_prepaid(db, through: date):
+    """Schedules with months starting on or before ``through`` that are not yet recognized."""
+    reversed_ids = set(db.scalars(select(events.c.reverses).where(events.c.reverses.isnot(None))))
+    found = []
+    for sch in db.execute(select(prepaid)).mappings():
+        if sch["event_id"] in reversed_ids:
+            continue
+        status = prepaid_status(db, dict(sch))
+        due = [m["month"] for m in status["months"] if not m["recognized"] and date.fromisoformat(m["month"] + "-01") <= through]
+        if due:
+            found.append({"schedule": sch["id"], "months": due})
+    return found
+
+
 def prepaid_status(db, sch):
     total = q(sch["total"])
     amounts = schedule_amounts(total, sch["months"])
@@ -749,6 +797,9 @@ def recognize_prepaid(db, u, schedule_id, through: date):
         if m["recognized"] or start > through:
             continue
         d = max(min(month_bounds(start)[1], today()), ev["effective_date"])
+        closed = last_closed(db)
+        if closed and d <= closed:
+            d = closed + timedelta(days=1)  # catch-up for a month that closed unrecognized
         posted.append(
             post(
                 db,
@@ -759,7 +810,7 @@ def recognize_prepaid(db, u, schedule_id, through: date):
                     Line(sch["account_id"], debit=Decimal(m["amount"]), project_id=sch["project_id"], category_id=sch["category_id"], memo=f"Prepaid {m['month']}"),
                     Line(pre["id"], credit=Decimal(m["amount"]), project_id=sch["project_id"], memo=f"Prepaid {m['month']}"),
                 ],
-                description=f"Recognize {m['month']} of {ev['number']} {ev['description']}"[:500],
+                description=(f"Recognize {m['month']} of {ev['number']} {ev['description']}" + (" (catch-up after close)" if d > month_bounds(start)[1] else ""))[:500],
                 dedupe_base=f"prepaid|{sch['id']}|{m['month']}",
                 project_id=sch["project_id"],
                 category_id=sch["category_id"],
@@ -894,7 +945,7 @@ def balance_sheet(db, as_of: date):
     totals["equity"] += prior + current
     assets = totals["current_assets"] + totals["non_current_assets"]
     liabilities = totals["current_liabilities"] + totals["non_current_liabilities"]
-    ar = open_items(db, "receivable")
+    ar = open_items(db, "receivable", as_of=as_of)
     return {
         "as_of": as_of.isoformat(),
         **groups,
@@ -1095,7 +1146,7 @@ def control_tie_out(db, control, as_of: date):
     moved = movement(db, None, as_of, lines.c.account_id.in_(ids)) if ids else {}
     ledger = sum((d - c for d, c in moved.values()), ZERO)
     items = sum(
-        (Decimal(i["residual"]) * (1 if i["side"] == "debit" else -1) for i in open_items(db, control)),
+        (Decimal(i["residual"]) * (1 if i["side"] == "debit" else -1) for i in open_items(db, control, as_of=as_of)),
         ZERO,
     )
     return {"ledger": s(ledger), "open_items": s(items), "ties": ledger == items}

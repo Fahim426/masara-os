@@ -7,6 +7,7 @@ import { Shell } from "./shell/Shell";
 import { useLocation } from "./shell/router";
 import { SettingsPage } from "./pages/Modules";
 import { Skeleton } from "./components/ui/states";
+import { installGuard, ReauthHost, setGuardCsrf } from "./auth/Guard";
 import "./style.css";
 import "./app.css";
 import "./crm/crm.css";
@@ -76,7 +77,12 @@ function App() {
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     api<User>("me")
-      .then(setUser)
+      .then((u) => {
+        setGuardCsrf(u.csrf);
+        // First use: nothing but activation until the shared initial password is replaced.
+        if (u.passwordInitial && location.pathname !== "/admin/settings") location.replace("/admin/settings");
+        else setUser(u);
+      })
       .catch((e) => setError((e as Error).message));
   }, [retry]);
   if (!user)
@@ -101,12 +107,16 @@ function App() {
       </main>
     );
   return (
-    <Shell user={user}>
-      <Page />
-    </Shell>
+    <>
+      <Shell user={user}>
+        <Page />
+      </Shell>
+      <ReauthHost />
+    </>
   );
 }
 
+installGuard();
 document.documentElement.dataset.theme =
   localStorage.getItem("masara-theme") === "dark" ? "dark" : "light";
 createRoot(document.getElementById("root")!).render(

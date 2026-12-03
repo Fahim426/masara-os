@@ -42,6 +42,10 @@ def main():
 
     for email, (name, title, seat) in EXPECTED.items():
         c, r = login(email, PASSWORD)
+        if r.status_code == 401:
+            # Individually activated: the shared initial password no longer opens the account.
+            check(True, f"{email}: activated (shared initial password refused)")
+            continue
         if r.status_code != 200:
             check(False, f"{email}: login returned {r.status_code}")
             continue
@@ -50,15 +54,23 @@ def main():
         check(me["founder"] and not me["admin"], f"{email}: founder, no technical administration")
         check(me["canReadFinance"] and me["canWriteFinance"] == seat, f"{email}: finance read yes, write {'yes' if seat else 'no'}")
         h = {"x-csrf-token": me["csrf"], "Idempotency-Key": str(uuid.uuid4())}
-        # The finance founder is sent an empty body (rejected by validation) so nothing is ever posted.
-        income = {} if seat else {"date": "2026-12-01", "amount": "10.00", "description": "Not allowed", "treatment": "received"}
-        write = c.post("/api/erp/v1/finance/transactions/income", headers=h, json=income)
-        check((write.status_code in (403,)) == (not seat), f"{email}: income posting {'allowed past authorization' if seat else 'refused (403)'}")
-        invoice = {} if seat else {"client_id": 1, "inv_type": "advance", "lines": [{"title": "x", "rate": "10.00"}]}
-        inv = c.post("/api/erp/v1/billing/invoices", headers={**h, "Idempotency-Key": str(uuid.uuid4())}, json=invoice)
-        check((inv.status_code == 403) == (not seat), f"{email}: invoice creation {'reaches validation' if seat else 'refused (403)'}")
-        req = c.get("/api/erp/v1/finance/requests")
-        check(req.status_code == 200, f"{email}: can read expense requests")
+        income = {"date": "2026-12-01", "amount": "10.00", "description": "Verification probe, never posted", "treatment": "received"}
+        if not seat:
+            income["cash_account_id"] = 0
+        if me.get("passwordInitial"):
+            # First use: everything except activation is locked, for the finance seat too.
+            for label, resp in (
+                ("income posting", c.post("/api/erp/v1/finance/transactions/income", headers=h, json=income)),
+                ("expense requests", c.get("/api/erp/v1/finance/requests")),
+                ("reports", c.get("/api/erp/v1/reports/catalog")),
+            ):
+                check(resp.status_code == 403 and resp.headers.get("x-account-state") == "activation",
+                      f"{email}: {label} locked until activation (403 activation)")
+            continue
+        # Activated with the shared password still valid cannot happen; kept for completeness.
+        write = c.post("/api/erp/v1/finance/transactions/income", headers=h, json={})
+        check((write.status_code == 403) == (not seat), f"{email}: income posting {'reaches validation' if seat else 'refused (403)'}")
+        check(c.get("/api/erp/v1/finance/requests").status_code == 200, f"{email}: can read expense requests")
         check(c.get("/api/erp/v1/reports/catalog").status_code == 200, f"{email}: can read reports")
     for email in RETIRED:
         _, r = login(email, PASSWORD)

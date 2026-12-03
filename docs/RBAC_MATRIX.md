@@ -56,7 +56,7 @@ Exercise each matrix row using an employee, employee admin, ordinary founder, fo
 | Action | Finance founder | Other founders | Teammates |
 |---|---|---|---|
 | Draft or edit own quotation | Yes | Yes | No |
-| Issue, accept, decline, revise quotation | Yes | No | No |
+| Issue, accept, decline quotation; issue a prepared revision (any founder may prepare the revision draft, L01) | Yes | No | No |
 | Create or issue invoice, void | Yes | No | No |
 | Record or reverse payment, credit note, refund | Yes | No | No |
 | Edit company profile | Yes | No | No |

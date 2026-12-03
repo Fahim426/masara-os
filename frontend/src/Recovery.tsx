@@ -18,7 +18,7 @@ export function Recovery() {
       location.replace("/admin/login");
     } catch {
       setStatus(
-        "Reset unsuccessful. Check your recovery code and use a password of at least 14 characters.",
+        "Unsuccessful. Check the code (it works once, for 20 minutes) and use a password of at least 14 characters that avoids your name and the company name.",
       );
     } finally {
       setBusy(false);
@@ -35,11 +35,11 @@ export function Recovery() {
         </h1>
       </aside>
       <section className="loginform">
-        <h2>Reset password</h2>
-        <p>Use the one-time code provided by your local workspace custodian.</p>
+        <h2>Activate or reset</h2>
+        <p>Use the one-time activation or recovery code provided by your workspace custodian.</p>
         <form onSubmit={submit}>
           <label>
-            Recovery code
+            Activation or recovery code
             <input
               className="input"
               type="password"
@@ -60,7 +60,7 @@ export function Recovery() {
               autoComplete="new-password"
             />
           </label>
-          <Button disabled={busy}>Reset password</Button>
+          <Button disabled={busy}>Set password</Button>
           <p role="status">{status}</p>
         </form>
         <a href="/admin/login">Return to sign in</a>

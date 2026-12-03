@@ -58,10 +58,15 @@ def access(request: Request):
             record(db, "crm.access.denied", user["id"])
             db.commit()
             fail(403, "Founder access required")
-        if write:
-            db.scalar(select(lock.c.id).where(lock.c.id == 1).with_for_update())
+        # Uploads validate and scan first and take the write lock afterwards (``take_lock``).
+        if write and not (request.method == "POST" and request.url.path.endswith("/files")):
+            take_lock(db)
         yield db, user
         db.commit()
+
+
+def take_lock(db):
+    db.scalar(select(lock.c.id).where(lock.c.id == 1).with_for_update())
 
 
 def out(row):
@@ -971,37 +976,32 @@ async def upload(
         )
     else:
         p = parent(db, lead_id, client_id)
-    name = unquote(request.headers.get("X-Filename", ""))
-    if not re.fullmatch(r"[\w .()-]{1,165}\.(txt|pdf|png|jpe?g)", name, re.I):
-        fail(422, "Choose TXT, PDF, PNG or JPEG")
-    content = bytearray()
-    async for chunk in request.stream():
-        if len(content) + len(chunk) > 1048576:
-            fail(413, "Maximum file size is 1 MiB")
-        content.extend(chunk)
-    from .crm_files import validate
-    from starlette.concurrency import run_in_threadpool
+    from .crm_files import read_upload
 
-    await run_in_threadpool(validate, name, bytes(content))
+    name, content, sha = await read_upload(request)
+    take_lock(db)
 
     def add():
         i = insert(
-            db, files, **p, enquiry_id=enquiry_id, name=name, content=bytes(content)
+            db, files, **p, enquiry_id=enquiry_id, name=name, content=content, sha256=sha
         )
         event(db, u, "file.attached", name, enquiry_id=enquiry_id, **p)
         return {"id": i}
 
-    return command(request, db, u, [name, hashlib.sha256(content).hexdigest()], add)
+    return command(request, db, u, [name, sha], add)
 
 
 @router.get("/files/{i}")
 def download(i: int, ctx=Depends(access)):
-    row = one(ctx[0], files, i)
+    db, u = ctx
+    row = one(db, files, i)
     from pathlib import Path
-    from .crm_files import TYPES
+    from .crm_files import TYPES, verified
 
+    data = verified(row)
+    record(db, "crm.file.downloaded", u["id"], f"crm_file:{i}", row["name"][:200])
     return Response(
-        row["content"],
+        data,
         media_type=TYPES[Path(row["name"]).suffix.lower()],
         headers={
             "Content-Disposition": "attachment; filename*=UTF-8''"
@@ -1287,8 +1287,13 @@ def activity_list(
     }
 
 
+PLAIN_NUMBER = re.compile(r"-?\d+(\.\d+)?")
+
+
 def safe_cell(v):
-    """Neutralize spreadsheet formulas in exported text."""
+    """Neutralize spreadsheet formulas in exported text. Plain signed decimals (refunds, credits) stay numeric."""
+    if isinstance(v, str) and PLAIN_NUMBER.fullmatch(v):
+        return v
     if isinstance(v, str) and (
         v.lstrip().startswith(("=", "+", "-", "@")) or v.startswith(("\t", "\r", "\n"))
     ):
