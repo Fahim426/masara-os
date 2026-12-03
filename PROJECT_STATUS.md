@@ -14,7 +14,7 @@
 
 ## Last checkpoint
 
-**Phases 5 and 6 complete (see the latest Git commit).** Stop here for founder review; do not start Phase 7.
+**Phases 5 and 6 complete (Git checkpoint 75bdb80).** Stop here for founder review; do not start Phase 7.
 
 - **Migration:** additive `0007_billing` applied to both schemas after dumps in `.local/backups/*-pre0007-*.sql`; downgrade and re-upgrade verified on the test schema.
 - **Development data:** 4 users, 6 leads unchanged; no financial transactions or documents seeded. The company profile holds neutral defaults with no bank details; the finance founder enters real details in Settings.
