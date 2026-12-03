@@ -131,7 +131,7 @@ test("billing workflow from lead to reports, with live previews and permissions"
   await addService(q, 3, "Printed collateral", "250.00", "2", { kind: "percent", value: "10" });
   const frame = q.frameLocator("iframe[title='Live document preview']");
   await expect(frame.getByText("Brand identity design")).toBeVisible({ timeout: 20000 });
-  await expect(frame.getByText("Complimentary").first()).toBeVisible();
+  await expect(frame.getByText("Complimentary")).toHaveCount(0);
   await expect(frame.getByText("UAE Dirham Two Thousand Four Hundred Fifty Only")).toBeVisible();
   await expect(frame.getByText("Example Test Bank")).toBeVisible();
   await pair(page, dir, "quotation-editor");

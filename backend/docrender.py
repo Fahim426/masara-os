@@ -158,9 +158,8 @@ def render_html(s: dict, embed: bool = True) -> str:
             else money(ln["amount"])
         )
         desc = f'<div class="d">{e(ln.get("description"))}</div>' if ln.get("description") else ""
-        pill = '<span class="pill">Complimentary</span>' if comp else ""
         rows += (
-            f'<tr><td class="n">{ln["n"]}</td><td class="l"><b>{e(ln["title"])}</b>{desc}{pill}</td>'
+            f'<tr><td class="n">{ln["n"]}</td><td class="l"><b>{e(ln["title"])}</b>{desc}</td>'
             f'<td class="col-qty">{e(ln["qty"])}</td><td class="col-rate">{money(ln["rate"])}</td>'
             f'<td class="col-disc">{e(disc)}</td><td class="col-amt">{amount}</td></tr>'
         )
