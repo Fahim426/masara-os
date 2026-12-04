@@ -27,6 +27,8 @@
 
 **UI polish (4 Dec 2026):** shared styles only (`frontend/src/app.css` table density, row hover, edge padding; `style.css` base line-height). No backend, API, security or schema change. Removed ignored Python caches and Playwright results. Lint, build and Vitest pass; browser suites not re-run.
 
+**Demo cleanup (4 Dec 2026):** encrypted backup `masara-before-demo-cleanup-20261204-164723.backup` taken first. The only demo data was six "(sample)" CRM leads with their follow-ups and events. They were archived through the application path (leads archived, follow-ups closed, `lead.archived` events appended) rather than hard-deleted, because the runtime role has no DELETE and events are append-only. Founders, passwords, MFA, audit history and the empty books (AED 0.00) are untouched. No code, security or schema change. Two orphan PDFs remain in `.local/documents/development` (no matching document rows) for owner review.
+
 ## History
 
 Rule remediation was checkpointed at 8553769 after the Phase 7 checkpoint c719108. The independent review above reopened nine failures and ten partial findings.
