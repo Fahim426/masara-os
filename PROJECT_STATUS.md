@@ -25,6 +25,8 @@
 - The corrected workflows were checked against real InnoDB, including backdated operations, reversals, concurrent changes and Dubai midnight. A synthetic production-profile rehearsal passed preflight only after all four founders enrolled MFA and the finance founder approved the opening reconciliation.
 - The actual workspace remains blocked for production. The correction report records test results, outstanding sign-offs and hosting evidence. [Release corrections report](docs/RELEASE_CORRECTIONS_REPORT.md)
 
+**UI polish (4 Dec 2026):** shared styles only (`frontend/src/app.css` table density, row hover, edge padding; `style.css` base line-height). No backend, API, security or schema change. Removed ignored Python caches and Playwright results. Lint, build and Vitest pass; browser suites not re-run.
+
 ## History
 
 Rule remediation was checkpointed at 8553769 after the Phase 7 checkpoint c719108. The independent review above reopened nine failures and ten partial findings.

@@ -910,18 +910,31 @@ table.data {
   width: 100%;
   border-collapse: collapse;
   font-size: 13.5px;
+  line-height: 1.4;
+}
+table.data tbody tr:hover td {
+  background: var(--soft);
+}
+table.data th:first-child,
+table.data td:first-child {
+  padding-left: 10px;
+}
+table.data th:last-child,
+table.data td:last-child {
+  padding-right: 10px;
 }
 table.data th {
   text-align: left;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
-  padding: 8px 6px;
+  padding: 9px 8px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
+  letter-spacing: 0.01em;
 }
 table.data td {
-  padding: 10px 6px;
+  padding: 9px 8px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -933,7 +946,7 @@ table.data .num {
   font-variant-numeric: tabular-nums;
 }
 table.data.compact td {
-  padding: 8px 6px;
+  padding: 6px 8px;
 }
 .rowlink {
   display: grid;

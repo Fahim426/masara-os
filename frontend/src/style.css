@@ -40,6 +40,8 @@
   color: var(--ink);
   background: var(--bg);
   font-synthesis: none;
+  line-height: 1.5;
+  text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 :root[data-theme="dark"] {
