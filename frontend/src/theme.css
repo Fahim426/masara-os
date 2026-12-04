@@ -1,0 +1,129 @@
+/* Enterprise visual layer: tokens, type, spacing, borders, cards, tables and
+   responsive refinements taken from stitch_masara_os_enterprise_redesign.
+   Loaded last; restyles shared classes only (no markup or logic changes). */
+:root {
+  --bg: #f6f2ea;
+  --card: #ffffff;
+  --raised: #fefcf8;
+  --soft: #f4f0e8;
+  --line: #e6dece;
+  --muted: #5b6862;
+  --radius: 12px;
+  --radius-sm: 8px;
+  --shadow: 0 1px 2px #0f2e230d;
+  font-family: "Readex Pro", "Segoe UI", Arial, system-ui, sans-serif;
+}
+:root[data-theme="dark"] {
+  --bg: #0b211a;
+  --line: #234637;
+  --shadow: none;
+}
+body {
+  font-size: 14px;
+  line-height: 20px;
+}
+h1 {
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+h2 {
+  font-weight: 500;
+}
+.card,
+.kpi {
+  border-radius: var(--radius);
+  box-shadow: none;
+  padding: 20px;
+}
+.kpi {
+  padding: 16px 20px;
+}
+.card-head h2 {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.2px;
+}
+.card-sub,
+.card-note {
+  font-size: 13px;
+  line-height: 18px;
+}
+.badge {
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  padding: 2px 6px;
+}
+.btn {
+  height: 36px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.btn.primary:hover:not(:disabled) {
+  filter: none;
+  background: var(--forest-700);
+  border-color: var(--forest-700);
+}
+:root[data-theme="dark"] .btn.primary:hover:not(:disabled) {
+  filter: none;
+  background: var(--sand);
+  border-color: var(--sand);
+}
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  border-radius: var(--radius-sm);
+  border-color: var(--line);
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline-offset: 0;
+  border-color: var(--forest-700);
+}
+table.data {
+  font-size: 14px;
+  line-height: 20px;
+}
+table.data th {
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  padding: 10px 12px;
+}
+table.data td {
+  padding: 11px 12px;
+}
+table.data.compact td {
+  padding: 7px 12px;
+}
+table.data tbody tr:hover td {
+  background: var(--raised);
+}
+:root[data-theme="dark"] table.data th {
+  background: var(--raised);
+}
+:root[data-theme="dark"] table.data tbody tr:hover td {
+  background: var(--soft);
+}
+@media (max-width: 720px) {
+  h1 {
+    font-size: 22px;
+    line-height: 30px;
+  }
+  .card,
+  .kpi {
+    padding: 16px;
+  }
+  table.data th,
+  table.data td {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}

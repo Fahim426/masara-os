@@ -11,6 +11,7 @@ import { installGuard, ReauthHost, setGuardCsrf } from "./auth/Guard";
 import "./style.css";
 import "./app.css";
 import "./crm/crm.css";
+import "./theme.css";
 
 const Dashboard = lazy(() =>
   import("./dashboard/Dashboard").then((m) => ({ default: m.Dashboard })),
