@@ -15,6 +15,7 @@ Any failed step exits non-zero and leaves no partial archive. Nothing secret is 
 Restore drills: scripts/restore_check.py.
 """
 
+import argparse
 import datetime
 import hashlib
 import io
@@ -24,7 +25,6 @@ import pathlib
 import secrets
 import shutil
 import subprocess
-import sys
 import tarfile
 import tempfile
 
@@ -62,8 +62,9 @@ def key():
 
 
 def option_file(directory, user, password, host="127.0.0.1", port=33317):
-    cnf = pathlib.Path(directory) / f"client-{user}.cnf"
-    cnf.write_text(f"[client]\nuser={user}\npassword={password}\nhost={host}\nport={port}\n")
+    cnf = pathlib.Path(directory) / "client.cnf"
+    fields = dict(user=user, password=password, host=host, port=int(port))
+    cnf.write_text("[client]\n" + "".join(f"{name}={json.dumps(value, ensure_ascii=False)}\n" for name, value in fields.items()), encoding="utf8")
     return cnf
 
 
@@ -152,6 +153,10 @@ def open_archive(path):
 
 
 def create(label, envs=SCHEMAS):
+    if not envs or not set(envs) <= {"development", "test", "production"}:
+        raise ValueError("Choose a supported backup environment")
+    if not label or any(not (c.isalnum() or c in "-_") for c in label):
+        raise ValueError("Use letters, numbers, dashes or underscores for the backup label")
     cfg = json.loads((PRIVATE / "config.json").read_text())
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     OUT.mkdir(parents=True, exist_ok=True)
@@ -181,8 +186,8 @@ def create(label, envs=SCHEMAS):
             for d in documents:
                 if d.get("pdf_sha256"):
                     referenced[f"documents/{env}/{d['id']}.pdf"] = d["pdf_sha256"]
-    if DOCS.exists():
-        for path in sorted(DOCS.rglob("*")):
+    for env in envs:
+        for path in sorted((DOCS / env).rglob("*")):
             if path.is_file() and "quarantine" not in path.parts and not path.name.startswith("."):
                 files["documents/" + path.relative_to(DOCS).as_posix()] = path.read_bytes()
     missing = [n for n, digest in referenced.items() if n not in files or hashlib.sha256(files[n]).hexdigest() != digest]
@@ -208,11 +213,13 @@ def create(label, envs=SCHEMAS):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--verify"]:
-        m, members = open_archive(sys.argv[2])
-        print(f"verified {pathlib.Path(sys.argv[2]).name}: {len(members)} files, label {m['label']}, created {m['created']}")
+    parser = argparse.ArgumentParser(description="Create or verify an encrypted MASARA OS backup")
+    parser.add_argument("label", nargs="?", default="manual")
+    parser.add_argument("--env", action="append", choices=(*SCHEMAS, "production"))
+    parser.add_argument("--verify", type=pathlib.Path)
+    args = parser.parse_args()
+    if args.verify:
+        m, members = open_archive(args.verify)
+        print(f"verified {args.verify.name}: {len(members)} files, label {m['label']}, created {m['created']}")
     else:
-        argv = sys.argv[1:]
-        envs = tuple(argv[i + 1] for i, a in enumerate(argv) if a == "--env") or SCHEMAS
-        names = [a for i, a in enumerate(argv) if a != "--env" and (i == 0 or argv[i - 1] != "--env")]
-        create(names[0] if names else "manual", envs)
+        create(args.label, args.env or SCHEMAS)

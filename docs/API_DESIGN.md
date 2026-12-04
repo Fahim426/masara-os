@@ -155,3 +155,7 @@ Errors: 422 for invalid input or an unbalanced journal, 409 for a closed period,
 ## Final refinements addendum
 
 `POST /api/erp/v1/me/password` `{current, password}` changes the signed-in user's password (CSRF, rate limited). `GET /api/erp/v1/documents-hub?source=billing|crm|project|finance&q&start&end&page&size` returns `{items, total, page, size, counts}`; each item has `source`, `name`, `kind`, `parent {label, href}`, `download`, `open`, `date`, `size`, `by`. It lists metadata only; downloads go through the owning module's endpoint and permissions. Client, lead, project and accepted-quotation pickers use the owners' list endpoints with `q`, `page` and `size=20`. Company profile validation now checks email, website, IBAN (including check digits), SWIFT and distinct document prefixes.
+
+## Opening reconciliation
+
+`GET /api/erp/v1/finance/opening-review` returns the current profile version, last opening change, zero-opening status and approval status. The finance founder submits the reviewed `profile_version`, `last_opening_change`, `zero_opening`, `tax_treatment` (`no_vat_charged`) and a nonempty `evidence` reference to `POST` on the same path. The command requires CSRF, idempotency and recent authentication. Changed evidence inputs return 409. Finance events and their lines remain available to review the amounts.

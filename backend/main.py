@@ -8,7 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, delete, insert, text, update
-from .config import HOSTS, PRODUCTION, ROOT, auth_database, database, PREFIX
+from .config import HOSTS, ONBOARDING, PRODUCTION, ROOT, auth_database, database, PREFIX
 from .schema import identity_tokens, users, sessions
 from .security import (
     ACTIVATION_MESSAGE,
@@ -18,6 +18,7 @@ from .security import (
     Denied,
     PENDING,
     b32,
+    bump,
     challenge,
     check_challenge,
     client_ip,
@@ -45,29 +46,29 @@ from .billing import router as billing_router
 from .reports import router as reports_router, home_billing
 from .documents import router as documents_router
 
-def roster_problems(db):
-    """Production starts only with exactly the four approved founders and the approved seat holder."""
-    from .seed import FOUNDERS
-    from .schema import seat
-
-    expected = {email for email, _, _ in FOUNDERS}
-    active = {r.email: r for r in db.execute(select(users.c.email, users.c.founder, users.c.admin).where(users.c.active == True))}
-    problems = [f"{e} is not active" for e in sorted(expected - active.keys())]
-    problems += [f"{e} is active but not an approved founder" for e in sorted(active.keys() - expected)]
-    problems += [f"{e} is not a founder or is a technical administrator" for e, r in active.items() if e in expected and (not r.founder or r.admin)]
-    holder = db.scalar(select(users.c.email).join(seat, seat.c.holder == users.c.id).where(seat.c.id == 1))
-    if holder != FOUNDERS[0][0]:
-        problems.append(f"the finance seat is held by {holder or 'nobody'}")
-    return problems
+ONBOARDING_API = {
+    ("GET", "/me"), ("GET", "/auth/challenge"), ("POST", "/auth/activate"),
+    ("POST", "/auth/password-reset/confirm"), ("POST", "/auth/login"), ("POST", "/auth/logout"),
+    ("POST", "/auth/reauth"), ("POST", "/auth/mfa"), ("GET", "/me/mfa"),
+    ("POST", "/me/mfa/setup"), ("POST", "/me/mfa/enable"), ("POST", "/me/password"),
+    ("GET", "/billing/profile"), ("PUT", "/billing/profile"), ("GET", "/finance/accounts"),
+    ("GET", "/finance/counterparties"), ("POST", "/finance/transactions/opening"),
+    ("GET", "/finance/opening-review"), ("POST", "/finance/opening-review"), ("GET", "/finance/events"),
+}
 
 
 def startup_check():
     if not PRODUCTION:
         return
-    from .config import Session as RuntimeSession
+    from .config import Session
+    from .readiness import blockers, host_blockers, state, MESSAGES
 
-    with RuntimeSession() as db:
-        problems = roster_problems(db)
+    with Session() as db:
+        status = state(db)
+    problems = [MESSAGES["roster_ok"]] if not status.get("roster_ok") else []
+    if not ONBOARDING:
+        problems = blockers(status)
+    problems.extend(host_blockers())
     if problems:
         raise RuntimeError("Refusing to start in production: " + "; ".join(problems))
 
@@ -102,7 +103,10 @@ class Login(BaseModel):
 
 @app.middleware("http")
 async def headers(req, call_next):
-    if "service-worker" in req.headers:
+    path = req.url.path
+    if ONBOARDING and path.startswith(PREFIX + "/") and (req.method, path[len(PREFIX):]) not in ONBOARDING_API:
+        r = Response("Production onboarding is in progress", status_code=503)
+    elif "service-worker" in req.headers:
         # No ERP script or path may be fetched as a service worker (register/update requests).
         r = Response(status_code=403)
     else:
@@ -179,10 +183,24 @@ def login(body: Login, request: Request, response: Response, db=Depends(auth_dat
     # A browser that already completed a full sign-in for this account gets its own bucket, so a
     # stranger exhausting the account-wide bucket cannot lock the founder out of a known device.
     device = known_device(request, email)
-    account_bucket = ("login-device:" + email + "|" + device, 8) if device else ("login:" + email, 30)
-    rate_limit(db, request, ("login:" + email + "|" + client_ip(request), 8), account_bucket)
+    pair = ("login:" + email + "|" + client_ip(request), 8)
+    device_limits = [("login-device:" + email + "|" + device, 8)] if device else []
+    rate_limit(db, request, pair, *device_limits)
+    crowded = not device and bump(db, "login:" + email) > 30
     user = db.execute(select(users).where(users.c.email == email)).mappings().first()
+    if crowded and not (user and user["active"] and user["mfa_enabled"] and not user["password_initial"]):
+        record(db, "login.throttled")
+        db.commit()
+        raise HTTPException(429, "Too many attempts. Try later.")
     valid = verify_password(user["password_hash"] if user else dummy, body.password)
+    if crowded and not valid:
+        # A saturated account gives no password verdict. Only the correct password creates
+        # a real MFA challenge. The response and cookie shape are identical for other inputs.
+        record(db, "login.throttled")
+        db.commit()
+        response.set_cookie(COOKIE, secrets.token_urlsafe(32), max_age=PENDING, **opts)
+        response.delete_cookie("masara_challenge", **opts)
+        return {"ok": True, "mfa": True}
     if not valid or not user or not user["active"]:
         record(db, "login.failed", detail=email[:120])
         db.commit()
@@ -219,7 +237,8 @@ def login_second_factor(body: Code, request: Request, response: Response, db=Dep
     check_challenge(request)
     s = session_row(db, request)
     if not s or s["stage"] != "mfa" or now() - s["created"] > PENDING:
-        raise HTTPException(401, "Sign in again")
+        rate_limit(db, request, ("mfa-unverified:" + client_ip(request), 6))
+        raise HTTPException(401, "The code is not valid")
     rate_limit(db, request, ("mfa:" + str(s["user_id"]), 6))
     user = auth_row(db, s["user_id"])
     if not user or not user["active"] or not second_factor_ok(db, user, body.code):
@@ -274,7 +293,7 @@ class Reset(BaseModel):
 
 @api.post("/auth/password-reset/confirm")
 @api.post("/auth/activate")
-def reset_password(body: Reset, request: Request, db=Depends(auth_database)):
+def reset_password(body: Reset, request: Request, response: Response, db=Depends(auth_database)):
     """Redeem a custodian-issued activation or recovery code (single use, current credential epoch)."""
     check_challenge(request)
     rate_limit(db, request, ("recovery:" + client_ip(request), 8))
@@ -300,6 +319,7 @@ def reset_password(body: Reset, request: Request, db=Depends(auth_database)):
     db.commit()
     if not accepted:
         raise HTTPException(403, "Invalid or expired code")
+    remember_device(response, owner.email)
     return {"ok": True}
 
 

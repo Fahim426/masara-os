@@ -1297,7 +1297,7 @@ function OpenItems({ user, tick, openEvent, record, changed, say }: ViewProps) {
   const seat = user.canWriteFinance;
   async function recognize(id: number) {
     try {
-      const r = await fin<{ posted: { number: string }[] }>("/prepaid/" + id + "/recognize", user, "POST", { through: new Date().toISOString().slice(0, 10) });
+      const r = await fin<{ posted: { number: string }[] }>("/prepaid/" + id + "/recognize", user, "POST", { through: dubaiToday() });
       say(`Recognized ${r.posted.length} month(s): ${r.posted.map((p) => p.number).join(", ")}.`);
       changed();
     } catch (e) {
@@ -1631,7 +1631,7 @@ type AmountRow = { code?: string; name?: string; amount: string };
 function Reports({ user, tick, accounts, kind }: ViewProps & { kind: string }) {
   const path = useLocation();
   const qs = new URLSearchParams(path.split("?")[1] || "");
-  const today = new Date().toISOString().slice(0, 10);
+  const today = dubaiToday();
   const [start, setStart] = useState(today.slice(0, 8) + "01");
   const [end, setEnd] = useState(today);
   const [account, setAccount] = useState(qs.get("account") || String(accounts.find((a) => a.control === "bank")?.id || ""));
@@ -2107,7 +2107,7 @@ function Setup({ user, tick, accounts, categories, changed, say }: ViewProps) {
                     <td className="hide-sm">{p.closed_by_name ? `${p.closed_by_name} · ${dubaiDate(String(p.closed_at))}` : "—"}</td>
                     {seat && (
                       <td>
-                        {firstOpen?.id === p.id && p.end_date < new Date().toISOString().slice(0, 10) && (
+                        {firstOpen?.id === p.id && p.end_date < dubaiToday() && (
                           <button className="btn ghost small" disabled={busy} onClick={() => close(p.id)}>
                             Close period
                           </button>

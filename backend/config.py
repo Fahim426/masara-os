@@ -24,6 +24,7 @@ if ENV not in {"development", "test", "production"}:
     raise RuntimeError("Only development, test and production environments are supported")
 CONFIG = json.loads((LOCAL / "private" / (ENV + "-runtime.json")).read_text())
 PRODUCTION = ENV == "production"
+ONBOARDING = PRODUCTION and os.environ.get("MASARA_ONBOARDING") == "1"
 # Every key the running service reads. A profile missing one is refused at start-up instead of
 # failing later inside a request.
 REQUIRED_PRODUCTION = ("origin", "hosts", "db_host", "db_port", "signing", "mfa_key", "auth_production", "runtime_production")
@@ -31,8 +32,8 @@ if PRODUCTION:
     for key in REQUIRED_PRODUCTION:
         if not CONFIG.get(key):
             raise RuntimeError(f"Production profile is missing {key}")
-    if not CONFIG["origin"].startswith("https://"):
-        raise RuntimeError("Production origin must be https")
+    if CONFIG["origin"] != "https://masaraai.com" or "masaraai.com" not in CONFIG["hosts"]:
+        raise RuntimeError("Production requires the approved HTTPS origin and host masaraai.com")
     if len(CONFIG["signing"]) < 32 or len(bytes.fromhex(CONFIG["mfa_key"])) != 32:
         raise RuntimeError("Production signing and two-factor keys must be at least 32 characters and 32 bytes")
 ORIGIN = CONFIG.get("origin") or "https://127.0.0.1:" + ("8444" if ENV == "test" else "8443")
@@ -71,7 +72,7 @@ def _forget_session(dbapi_connection, record):
     """A pooled connection never keeps the posting session binding of an earlier request."""
     try:
         with dbapi_connection.cursor() as c:
-            c.execute("SET @masara_session = NULL")
+            c.execute("SET @masara_session = NULL, @masara_snapshot = NULL")
     except Exception:
         record.invalidate()
 Session = sessionmaker(engine, expire_on_commit=False)

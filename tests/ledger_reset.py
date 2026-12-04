@@ -10,7 +10,7 @@ from sqlalchemy import text
 SEEDED_ACCOUNTS = "('1000','1010','1100','1150','1200','1500','2000','2100','2200','3000','3100','4000','4100','5000','6100','6200','6300','6400','6500','6600','6900')"
 SEEDED_CATEGORIES = "('SUBS','HOST','PROF','MKT','OFFICE','TRAVEL','BANK','SUBCON','MISC','MISC-COUR','MISC-MEAL','MISC-PRINT')"
 LEDGER = [
-    "report_snapshots", "payment_allocations", "payments", "document_events", "document_lines", "documents",
+    "opening_reviews", "advance_history_issues", "report_snapshots", "payment_allocations", "payments", "document_events", "document_lines", "documents",
     "recon_members", "recon_matches", "bank_lines", "bank_statements", "finance_files",
     "settlements", "prepaid_schedules", "journal_lines", "journal_entries", "posting_lines",
     "finance_events", "request_events", "expense_requests", "renewal_reminders",

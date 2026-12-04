@@ -87,3 +87,11 @@ The local implementation, its posting catalogue, controls and worked AED reconci
 ## Phase 5 and 6 addendum: billing postings and reports
 
 Billing documents post through the Phase 4 gateway with `source=("invoice", document_id)`. Advance invoices credit 2200 Customer advances; milestone and final invoices credit 4000 only for `total − prior billed`; payments debit cash and settle receivable lines, with any excess credited to 2200; credit notes debit 4000 (or 2200 for advance invoices) and credit 1100. Quotations never post. Invoice state is derived from the ledger residual. Reports keep invoiced, recognized and cash figures separate. See [Phase 5](archive/reports/PHASE_5_COMPLETION.md) and [Phase 6](archive/reports/PHASE_6_COMPLETION.md).
+
+## Release corrections
+
+A quotation’s contractual usage is posted project income from its invoice family plus the residual on its own invoiced advances. Credits, reversals and compensations take effect on their journal or allocation dates. Issue checks every subsequent day on which usage changes. Unrelated deposits settle amounts owed without changing contractual scope. A claimant payment is limited by the lowest net payable from its effective date forward, including unallocated payments.
+
+Statement coverage starts at the earlier of the first bank posting and first statement. An open statement overlapping a close prevents it. Report date defaults use the Dubai business day. Archiving a project retains its financial activity in period reports.
+
+Before ordinary production posting, the finance founder attests the reconciled opening ledger or an explicitly reconciled zero opening, the applicable no-VAT-charged treatment and an evidence reference. The review records the profile revision and last opening change. Another opening, its reversal or a profile revision requires fresh approval. A different tax treatment requires accountant direction and software support before use.

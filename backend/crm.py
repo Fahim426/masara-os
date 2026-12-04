@@ -83,8 +83,9 @@ def rows(db, stmt):
     return [out(r) for r in db.execute(stmt).mappings()]
 
 
-def one(db, t, i):
-    row = db.execute(select(t).where(t.c.id == i)).mappings().first()
+def one(db, t, i, lock=False):
+    query = select(t).where(t.c.id == i)
+    row = db.execute(query.with_for_update() if lock else query).mappings().first()
     if row is None:
         fail(404, "Record not found")
     return out(row)
@@ -127,11 +128,15 @@ def version(row, v):
         fail(409, "This record changed. Refresh before saving.")
 
 
-def command(request, db, u, payload, fn):
+def command_key(request):
     try:
-        key = str(UUID(request.headers.get("Idempotency-Key", "")))
+        return str(UUID(request.headers.get("Idempotency-Key", "")))
     except ValueError:
         fail(422, "A valid Idempotency-Key is required")
+
+
+def command(request, db, u, payload, fn):
+    key = command_key(request)
     import json
 
     fingerprint = hashlib.sha256(

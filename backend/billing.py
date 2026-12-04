@@ -25,7 +25,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 from migrations.runtime_v7 import (
     clients,
@@ -46,12 +46,12 @@ from migrations.runtime_v7 import (
 from .config import DOCUMENTS, LOCAL, PREFIX, PRODUCTION, engine
 from .crm import event as crm_event, fail, insert, now, out, today, touch
 from .schema import users
-from .security import identity, record
+from .security import COOKIE, identity, record
 from . import billing_models as bm
 from . import docrender
 from . import ledger as L
 from .finance import reader, write, audit
-from .ledger import ZERO, Line, q, s
+from .ledger import ZERO, Line, check_project_party, q, s
 from .numwords import dirhams_in_words
 
 router = APIRouter(prefix=PREFIX + "/billing")
@@ -191,19 +191,6 @@ def check_links(db, b):
     check_project_party(db, b.project_id, b.client_id, b.lead_id)
 
 
-def check_project_party(db, project_id, client_id, lead_id=None):
-    """A project may only be billed to its own client (or, before conversion, its own lead)."""
-    if not project_id:
-        return
-    pr = db.execute(select(projects.c.client_id, projects.c.lead_id).where(projects.c.id == project_id)).first()
-    if pr is None:
-        fail(422, "Unknown project")
-    if client_id and pr.client_id and pr.client_id != client_id:
-        fail(422, "The project belongs to a different client")
-    if not client_id and lead_id and pr.lead_id and pr.lead_id != lead_id:
-        fail(422, "The project belongs to a different lead")
-
-
 def next_doc_number(db, kind, d: date):
     series = f"{SERIES[kind]}-{d.year}"
     n = db.scalar(select(number_series.c.next).where(number_series.c.series == series).with_for_update())
@@ -296,6 +283,40 @@ def advance_pools(db, parent_id, cp, as_of):
     return family, deposits
 
 
+def family_usage(db, quotation_id):
+    """Daily contractual usage = earned revenue + remaining advances raised on this quotation.
+    Include credits, voids and compensating settlements on their respective effective dates.
+    Applying an unrelated customer deposit never frees scope on the contract."""
+    return db.execute(text("""
+        WITH invoices AS (
+            SELECT id, event_id, inv_type FROM documents
+            WHERE parent_id=:qid AND kind='invoice' AND event_id IS NOT NULL
+        ), sources AS (
+            SELECT event_id FROM invoices UNION ALL
+            SELECT c.event_id FROM documents c JOIN invoices i ON i.id=c.parent_id
+            WHERE c.kind='credit_note' AND c.status='issued'
+        ), family_events AS (
+            SELECT event_id FROM sources UNION ALL
+            SELECT e.id FROM finance_events e JOIN sources s ON s.event_id=e.reverses
+        ), advances AS (
+            SELECT l.id, l.credit, j.effective_date
+            FROM invoices i JOIN journal_entries j ON j.event_id=i.event_id
+            JOIN journal_lines l ON l.entry_id=j.id JOIN accounts a ON a.id=l.account_id
+            WHERE i.inv_type='advance' AND a.control='advance' AND l.credit>0
+        ), movements AS (
+            SELECT j.effective_date day_, l.credit-l.debit amount
+            FROM family_events e JOIN journal_entries j ON j.event_id=e.event_id
+            JOIN journal_lines l ON l.entry_id=j.id JOIN accounts a ON a.id=l.account_id
+            WHERE a.kind='income'
+            UNION ALL SELECT effective_date, credit FROM advances
+            UNION ALL SELECT s.effective_date, IF(s.reverses IS NULL,-s.amount,s.amount)
+            FROM settlements s JOIN advances a ON a.id=s.credit_line
+        )
+        SELECT day_, SUM(SUM(amount)) OVER (ORDER BY day_) used
+        FROM movements GROUP BY day_ ORDER BY day_
+    """), {"qid": quotation_id}).all()
+
+
 def billing_plan(db, quote):
     """What has been billed against an accepted quotation, and what remains."""
     inv = issued_invoices(db, quote["id"])
@@ -307,10 +328,12 @@ def billing_plan(db, quote):
         line = next((l for l in L.entry_lines(db, ev) if l["control"] == "advance" and l["credit"] > 0), None)
         unapplied += L.residual(db, line["id"]) if line else ZERO
     total = q(quote["total"])
+    usage = family_usage(db, quote["id"])
+    used = usage[-1].used if usage else ZERO
     return dict(
         quotation_total=s(total), advance_invoiced=s(adv), milestone_invoiced=s(ms),
         advance_unapplied=s(max(unapplied, ZERO)),
-        remaining=s(ZERO if final else max(total - adv - ms, ZERO)), final_issued=bool(final),
+        remaining=s(ZERO if final else max(total - used, ZERO)), final_issued=bool(final),
     )
 
 
@@ -325,7 +348,13 @@ def figures(db, d, total, cp, requested, as_of=None):
     prior = apply = ZERO
     if t in ("milestone", "final"):
         if t == "final" and d["parent_id"]:
-            prior = sum((net_of_credits(db, i) for i in issued_invoices(db, d["parent_id"]) if i["inv_type"] == "milestone" and i["id"] != d["id"]), ZERO)
+            day = as_of or today()
+            voided = select(events.c.reverses).where(events.c.reverses.is_not(None), events.c.effective_date <= day)
+            milestones = db.execute(select(documents).where(
+                documents.c.parent_id == d["parent_id"], documents.c.inv_type == "milestone",
+                documents.c.event_id.is_not(None), documents.c.issue_date <= day, documents.c.event_id.not_in(voided),
+            )).mappings()
+            prior = sum((q(i["total"]) - credited_total(db, i["id"], day) for i in milestones), ZERO)
         room = max(total - prior, ZERO)
         family, deposits = advance_pools(db, d["parent_id"], cp, as_of or today())
         fam, dep = sum((c for _, c in family), ZERO), sum((c for _, c in deposits), ZERO)
@@ -439,8 +468,18 @@ def build_snapshot(db, d, lines, *, number=None, draft=False, extra=None):
     return snap
 
 
+def canonical_snapshot(snap):
+    return json.dumps(jsonable_encoder(snap), sort_keys=True, ensure_ascii=False)
+
+
 def snapshot_hash(snap) -> str:
-    return hashlib.sha256(json.dumps(jsonable_encoder(snap), sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    return hashlib.sha256(canonical_snapshot(snap).encode()).hexdigest()
+
+
+def issue_digest(db, snap):
+    canonical = canonical_snapshot(snap)
+    db.execute(text("SET @masara_snapshot=:canonical"), {"canonical": canonical})
+    return hashlib.sha256(canonical.encode()).hexdigest()
 
 
 def draft_extra(db, d):
@@ -453,9 +492,12 @@ def draft_extra(db, d):
 
 
 def current_snapshot(db, d, lines=None):
-    if d["status"] != "draft" and d["snapshot"]:
+    if d["number"] and d["status"] != "draft":
         snap = d["snapshot"]
-        return json.loads(snap) if isinstance(snap, str) else snap
+        snap = json.loads(snap) if isinstance(snap, str) else snap
+        if not snap or snapshot_hash(snap) != d["snapshot_hash"]:
+            fail(409, "The issued document snapshot failed integrity verification")
+        return snap
     lines = lines if lines is not None else doc_lines(db, d["id"])
     return build_snapshot(db, d, lines, draft=True, extra=draft_extra(db, d))
 
@@ -654,7 +696,7 @@ def preview_draft(kind: str, b: bm.DocIn, ctx=Depends(founder_post)):
 
 
 @router.get("/documents/{i:int}/pdf")
-def download_pdf(i: int, inline: bool = False, ctx=Depends(reader)):
+def download_pdf(i: int, request: Request, inline: bool = False, ctx=Depends(reader)):
     db, u = ctx
     d = doc_row(db, i)
     snap = current_snapshot(db, d)
@@ -664,6 +706,7 @@ def download_pdf(i: int, inline: bool = False, ctx=Depends(reader)):
     if d["status"] == "draft":
         pdf = docrender.render_pdf(page)
     else:
+        u = dict(u, pdf_session=request.cookies.get(COOKIE, ""))
         pdf = cached_pdf(db, u, d, page)
     record(db, "document.pdf", u["id"], f"document:{i}", d["number"] or "draft")
     return Response(
@@ -679,32 +722,47 @@ def cached_pdf(db, u, d, page):
     cached file that no longer matches is quarantined. A re-render is served only if it reproduces
     the recorded digest; otherwise the original must be restored from backup, because the
     authoritative bytes of an issued document are never silently replaced."""
-    i, expected = d["id"], d["pdf_sha256"]
+    i = d["id"]
     path = PDF_DIR / f"{i}.pdf"
-    if path.exists():
-        data = path.read_bytes()
-        if expected and hashlib.sha256(data).hexdigest() == expected:
-            return data
-        quarantine = PDF_DIR / "quarantine"
-        quarantine.mkdir(parents=True, exist_ok=True)
-        os.replace(path, quarantine / f"{i}-{now().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:8]}.pdf")
-        record(db, "document.pdf.quarantined", u["id"], f"document:{i}", "cached bytes did not match the recorded digest")
+
+    def published():
+        # The row lock serializes filesystem decisions across workers. Always re-read
+        # the current digest, even when the request already loaded this document.
+        expected = db.scalar(select(documents.c.pdf_sha256).where(documents.c.id == i).with_for_update())
+        if path.is_file() and expected:
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() == expected:
+                return expected, data
+            quarantine = PDF_DIR / "quarantine"
+            quarantine.mkdir(parents=True, exist_ok=True)
+            os.replace(path, quarantine / f"{i}-{uuid.uuid4().hex}.pdf")
+            record(db, "document.pdf.quarantined", u["id"], f"document:{i}", "cached bytes differed from the recorded digest")
+        return expected, None
+
+    _, data = published()
+    db.commit()
+    if data is not None:
+        return data
     pdf = docrender.render_pdf(page)
     digest = hashlib.sha256(pdf).hexdigest()
+    expected, data = published()
+    if data is not None:
+        return data
     if expected and digest != expected:
         record(db, "document.pdf.unavailable", u["id"], f"document:{i}", "original bytes missing; re-render differs")
         db.commit()
-        fail(409, f"The original PDF of {d['number']} is unavailable and a fresh render does not match it byte for byte. "
-                  "Restore the original from backup. The issued record itself is unchanged.")
+        fail(409, f"The original PDF of {d['number']} is unavailable. Restore the original from backup.")
     if not expected:
-        won = db.execute(documents.update().where(documents.c.id == i, documents.c.pdf_sha256.is_(None)).values(pdf_sha256=digest)).rowcount
-        if not won and db.scalar(select(documents.c.pdf_sha256).where(documents.c.id == i)) != digest:
-            db.rollback()
-            fail(503, "This PDF is being prepared by another request. Retry in a moment.")
+        db.execute(text("SET @masara_session=:raw"), {"raw": u["pdf_session"]})
+        db.execute(documents.update().where(documents.c.id == i).values(pdf_sha256=digest))
     PDF_DIR.mkdir(parents=True, exist_ok=True)
     tmp = PDF_DIR / f".{i}.{uuid.uuid4().hex}.tmp"
-    tmp.write_bytes(pdf)
-    os.replace(tmp, path)
+    try:
+        tmp.write_bytes(pdf)
+        os.replace(tmp, path)
+        db.commit()
+    finally:
+        tmp.unlink(missing_ok=True)
     return pdf
 
 
@@ -866,7 +924,7 @@ def issue_quotation(db, u, d, b):
     db.execute(
         documents.update().where(documents.c.id == d["id"]).values(
             number=number, status="issued", issue_date=issue, due_date=due, snapshot=jsonable_encoder(snap),
-            snapshot_hash=snapshot_hash(snap), issued_by=u["id"], issued_at=now(), updated_at=now(), version=documents.c.version + 1,
+            snapshot_hash=issue_digest(db, snap), issued_by=u["id"], issued_at=now(), updated_at=now(), version=documents.c.version + 1,
         )
     )
     if d["lead_id"]:
@@ -933,6 +991,7 @@ def accept_quotation(i: int, b: bm.AcceptIn, request: Request):
             accepted_user=u["id"], client_id=cid, updated_at=now(), version=documents.c.version + 1,
         )
         pid = d["project_id"]
+        check_project_party(db, pid, cid, d["lead_id"])
         if b.create_project and not pid:
             name = b.project_name or d["title"] or f"Project for {(d['bill_to'] or {}).get('name', 'client')}"
             pid = insert(
@@ -1051,10 +1110,10 @@ def issue_invoice(db, u, d, b):
                     f"(this draft totals AED {s(net)}). Earlier invoices and advances are deducted automatically. "
                     "Agree any change of scope as a new quotation.",
                 )
-        else:
-            remaining = Decimal(billing_plan(db, parent)["remaining"])
-            if net > remaining:
-                fail(409, f"Only AED {s(remaining)} remains to bill on {parent['number']}")
+        elif final_exists(db, d):
+            fail(409, "A final invoice was already issued for this quotation")
+        if issue < parent["accepted_on"]:
+            fail(409, "An invoice cannot predate acceptance of its quotation")
     check_project_party(db, d["project_id"], d["client_id"])
     prior, apply, due_amount = figures(db, d, net, cp, q(d["advance_applied"]), issue)
     if d["inv_type"] in ("milestone", "final") and (prior, apply) != (q(d["prior_billed"]), q(d["advance_applied"])):
@@ -1090,10 +1149,12 @@ def issue_invoice(db, u, d, b):
     db.execute(
         documents.update().where(documents.c.id == d["id"]).values(
             number=number, status="issued", issue_date=issue, due_date=due, prior_billed=prior, advance_applied=apply,
-            amount_due=due_amount, counterparty_id=cp, snapshot=jsonable_encoder(snap), snapshot_hash=snapshot_hash(snap),
+            amount_due=due_amount, counterparty_id=cp, snapshot=jsonable_encoder(snap), snapshot_hash=issue_digest(db, snap),
             event_id=ev["id"], issued_by=u["id"], issued_at=now(), updated_at=now(), version=documents.c.version + 1,
         )
     )
+    if d["parent_id"] and any(row.used > parent["total"] for row in family_usage(db, parent["id"]) if row.day_ >= issue):
+        fail(409, f"Billing would exceed the accepted total of AED {s(parent['total'])} on {parent['number']}")
     devent(db, u, d["id"], "issued", f"Issued as {number} (posted {ev['number']})")
     audit(db, u, "invoice.issued")
     return {"id": d["id"], "number": number, "event": ev["number"], "amount_due": s(due_amount)}
@@ -1133,11 +1194,9 @@ def void_invoice(i: int, b: bm.VoidIn, request: Request):
 
 
 def party_for(db, b):
-    if b.counterparty_id:
-        cp = L.counterparty(db, b.counterparty_id, "customer")
-        return cp["id"], cp["client_id"]
-    if b.client_id:
-        return L.customer_for_client(db, b.client_id), b.client_id
+    party = L.resolve_customer(db, b.client_id, b.counterparty_id)
+    if party:
+        return party["id"], party["client_id"]
     fail(422, "Choose the customer who paid")
 
 
@@ -1201,7 +1260,7 @@ def record_payment(b: bm.PaymentIn, request: Request):
         rid = insert(
             db, documents, kind="receipt", number=number, status="issued", client_id=client_id, counterparty_id=cp_id, title="Payment receipt",
             reference=b.reference, issue_date=b.date, subtotal=b.amount, total=b.amount, amount_due=ZERO, notes=b.note, terms="", bill_to=bill,
-            snapshot=jsonable_encoder(snap), snapshot_hash=snapshot_hash(snap), payment_id=pid, issued_by=u["id"], issued_at=now(),
+            snapshot=jsonable_encoder(snap), snapshot_hash=issue_digest(db, snap), payment_id=pid, issued_by=u["id"], issued_at=now(),
             created_by=u["id"], created_at=now(), updated_at=now(),
         )
         for a in b.allocations:
@@ -1289,6 +1348,16 @@ def create_credit_note(b: bm.CreditIn, request: Request):
         ar = L.control_account(db, "receivable")
         credit_account = L.control_account(db, "advance") if inv["inv_type"] == "advance" else L.by_code(db, "4000")
         number = next_doc_number(db, "credit_note", b.date)
+        d = dict(kind="credit_note", revision=1, bill_to=inv["bill_to"], issue_date=b.date, closed_reason=b.reason, notes="")
+        snap = build_snapshot(db, d, lines, number=number, extra=dict(parent_number=inv["number"]))
+        i = insert(
+            db, documents, kind="credit_note", number=number, status="draft", client_id=inv["client_id"], counterparty_id=cp,
+            project_id=inv["project_id"], parent_id=inv["id"], title="Credit note", reference=inv["number"], issue_date=b.date,
+            subtotal=gross, discount_total=disc, total=net, amount_due=ZERO, notes="", terms="", closed_reason=b.reason,
+            bill_to=inv["bill_to"], snapshot=jsonable_encoder(snap), snapshot_hash=issue_digest(db, snap),
+            issued_by=u["id"], issued_at=now(), created_by=u["id"], created_at=now(), updated_at=now(),
+        )
+        save_lines(db, i, lines)
         ev = L.post(
             db, u, "journal", b.date,
             [
@@ -1296,7 +1365,7 @@ def create_credit_note(b: bm.CreditIn, request: Request):
                 Line(ar["id"], credit=net, counterparty_id=cp, project_id=inv["project_id"], memo=f"Credit note {number}"),
             ],
             description=f"Credit note {number} against {inv['number']}", reference=number, dedupe_base=f"creditnote|{number}",
-            counterparty_id=cp, project_id=inv["project_id"], treatment="credit_note", payload=dict(invoice=inv["id"], reason=b.reason),
+            counterparty_id=cp, project_id=inv["project_id"], treatment="credit_note", source=("credit_note", i), payload=dict(invoice=inv["id"], reason=b.reason),
         )
         if own_advance:
             L.consume_advance(db, u, ev["id"], [(own_advance["id"], net)], b.date)
@@ -1306,17 +1375,7 @@ def create_credit_note(b: bm.CreditIn, request: Request):
         applied_now = min(net, left)
         if applied_now > 0:
             L.settle(db, u, line["id"], own["id"], applied_now, max(b.date, inv["issue_date"]), ev["id"])
-        d = dict(kind="credit_note", revision=1, bill_to=inv["bill_to"], issue_date=b.date, closed_reason=b.reason, notes="")
-        snap = build_snapshot(db, d, lines, number=number, extra=dict(parent_number=inv["number"]))
-        i = insert(
-            db, documents, kind="credit_note", number=number, status="draft", client_id=inv["client_id"], counterparty_id=cp,
-            project_id=inv["project_id"], parent_id=inv["id"], title="Credit note", reference=inv["number"], issue_date=b.date,
-            subtotal=gross, discount_total=disc, total=net, amount_due=ZERO, notes="", terms="", closed_reason=b.reason,
-            bill_to=inv["bill_to"], snapshot=jsonable_encoder(snap), snapshot_hash=snapshot_hash(snap), event_id=ev["id"],
-            issued_by=u["id"], issued_at=now(), created_by=u["id"], created_at=now(), updated_at=now(),
-        )
-        save_lines(db, i, lines)
-        db.execute(documents.update().where(documents.c.id == i).values(status="issued"))
+        db.execute(documents.update().where(documents.c.id == i).values(status="issued", event_id=ev["id"]))
         devent(db, u, i, "issued", f"Credit note {number} issued (posted {ev['number']})")
         devent(db, u, inv["id"], "credited", f"Credit note {number} for AED {s(net)}: {b.reason}")
         audit(db, u, "credit_note.issued")

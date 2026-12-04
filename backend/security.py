@@ -181,6 +181,12 @@ def identity(db, request: Request, write=False, allow_initial=False, fresh=False
             if bump(db, "denied:" + sid) == 1:
                 record(db, "session.denied", row["id"], f"user:{row['id']}", "session:" + sid[:16])
                 db.commit()
+        elif raw:
+            # Unknown cookies share a bounded window regardless of cookie churn. Anonymous
+            # visits do not create audit events. Never store a supplied cookie or its digest.
+            if bump(db, "unknown-session:global") <= 60 and bump(db, "unknown-session:" + client_ip(request)) == 1:
+                record(db, "session.denied", detail="unrecognized session")
+            db.commit()
         raise HTTPException(401, "Sign in required")
     if write:
         if request.headers.get("origin") != ORIGIN or not hmac.compare_digest(

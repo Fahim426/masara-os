@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_, select, text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from migrations.runtime_v6 import (
     accounts,
@@ -75,18 +75,16 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True, fresh=F
     for attempt in range(3):
         with Session(engine.execution_options(isolation_level="READ COMMITTED")) as db:
             try:
+                db.scalar(select(finance_lock.c.id).where(finance_lock.c.id == 1).with_for_update())
                 u = identity(db, request, True, fresh=fresh)
                 if not u["founder"]:
                     record(db, "finance.write.denied", u["id"])
                     db.commit()
                     fail(403, "Founder access required")
-                db.scalar(select(finance_lock.c.id).where(finance_lock.c.id == 1).with_for_update())
                 # The posting, close and allocation routines accept an actor only with that founder's
                 # own live session on this connection (matched by digest; cleared before commit and
                 # whenever the connection returns to the pool).
                 db.execute(text("SET @masara_session = :raw"), {"raw": request.cookies.get(COOKIE, "")})
-                holder = db.scalar(select(seat.c.holder).where(seat.c.id == 1))
-                u["canWriteFinance"] = holder == u["id"]
                 if seat_required and not u["canWriteFinance"]:
                     record(db, "finance.write.denied", u["id"])
                     db.commit()
@@ -98,11 +96,11 @@ def write(request: Request, payload, fn, seat_required=True, keyed=True, fresh=F
                 db.execute(text("SET @masara_session = NULL"))
                 db.commit()
                 return result
-            except OperationalError as err:
+            except DBAPIError as err:
                 db.rollback()
                 if getattr(err.orig, "args", [None])[0] in (1205, 1213) and attempt < 2:
                     continue
-                raise
+                L.gateway_error(err)
 
 
 def audit(db, u, action, target="", detail=""):
@@ -243,18 +241,11 @@ def list_periods(ctx=Depends(reader)):
 # ---------- transactions ----------
 
 
-def customer(db, b):
-    if b.counterparty_id:
-        return L.counterparty(db, b.counterparty_id, "customer")["id"]
-    if b.client_id:
-        return L.customer_for_client(db, b.client_id)
-    return None
-
-
 @router.post("/transactions/income", status_code=201)
 def record_income(b: fm.IncomeIn, request: Request):
     def run(db, u):
-        cp = customer(db, b)
+        party = L.resolve_customer(db, b.client_id, b.counterparty_id)
+        cp = party["id"] if party else None
         L.project_ok(db, b.project_id)
         income = L.account(db, b.account_id) if b.account_id else L.by_code(db, "4000")
         if income["kind"] != "income":
@@ -470,6 +461,42 @@ def record_journal(b: fm.JournalIn, request: Request):
         ev = journal(db, u, b, "journal")
         audit(db, u, "journal.posted")
         return ev
+
+    return write(request, b, run, fresh=True)
+
+
+@router.get("/opening-review")
+def opening_review(ctx=Depends(reader)):
+    from migrations.release_0012 import OPENING_STATE
+    from .readiness import state
+
+    db, _ = ctx
+    opening = db.execute(text(OPENING_STATE)).one()
+    return {"profile_version": db.scalar(text("SELECT version FROM company_profile WHERE id=1")),
+            "last_opening_change": opening.last_change, "zero_opening": opening.live == 0,
+            "approved": bool(state(db).get("openings_ok"))}
+
+
+@router.post("/opening-review", status_code=201)
+def approve_openings(b: fm.OpeningReviewIn, request: Request):
+    """Attest the checked ledger (including an explicitly verified zero opening) and policy."""
+    from migrations.release_0012 import OPENING_STATE
+    from .readiness import state
+
+    def run(db, u):
+        status = state(db)
+        opening = db.execute(text(OPENING_STATE)).one()
+        version = db.scalar(text("SELECT version FROM company_profile WHERE id=1"))
+        if not status.get("statutory_ok") or not status.get("advances_ok"):
+            fail(409, "Complete the statutory profile and resolve historical advance exceptions before approval")
+        if (b.profile_version != version or b.last_opening_change != opening.last_change or opening.late
+                or b.zero_opening != (opening.live == 0) or not b.evidence.strip()):
+            fail(409, "The opening review must match the current profile and posted opening balances")
+        db.execute(text("""INSERT INTO opening_reviews(profile_version,last_change,zero_opening,evidence,actor,tax_treatment)
+                           VALUES(:version,:last,:zero,:evidence,:actor,'no_vat_charged')"""),
+                   dict(version=version, last=opening.last_change, zero=b.zero_opening, evidence=b.evidence.strip(), actor=u["id"]))
+        audit(db, u, "opening.approved", f"profile:{version}", b.evidence.strip())
+        return {"approved": True, "last_opening_change": opening.last_change}
 
     return write(request, b, run, fresh=True)
 
@@ -1032,16 +1059,15 @@ def reimburse(b: fm.ReimburseIn, request: Request):
         if not db.scalar(select(users.c.id).where(users.c.id == b.user_id, users.c.founder == True, users.c.active == True)):
             fail(404, "Founder not found")
         cp = db.scalar(select(counterparties.c.id).where(counterparties.c.kind == "claimant", counterparties.c.user_id == b.user_id))
-        items = [r for r in L.open_items(db, "payable", cp) if r["side"] == "credit"] if cp else []
+        items = [r for r in L.open_items(db, "payable", cp, as_of=b.date) if r["side"] == "credit"] if cp else []
+        items = [dict(r, residual=L.capacity(db, r["id"], b.date)) for r in items]
+        items = [r for r in items if r["residual"] > 0]
         if b.line_ids:
             wanted = set(b.line_ids)
             items = [r for r in items if r["id"] in wanted]
             if len(items) != len(wanted):
                 fail(422, "Choose only this founder's open reimbursement items")
         owed = sum((Decimal(r["residual"]) for r in items), ZERO)
-        if not b.line_ids:
-            # Unallocated payments already made to this founder reduce what is still owed.
-            owed -= sum((Decimal(r["residual"]) for r in L.open_items(db, "payable", cp) if r["side"] == "debit"), ZERO) if cp else ZERO
         if not items or owed <= 0:
             fail(409, "Nothing is owed to this founder")
         if b.amount > owed:
@@ -1116,6 +1142,27 @@ def transparency_summary(db):
 # ---------- files ----------
 
 
+def upload_target(db, u, request_id=None, event_id=None):
+    if request_id is not None:
+        row = db.execute(select(expense_requests.c.claimant_id, expense_requests.c.status)
+                         .where(expense_requests.c.id == request_id)).first()
+        if row is None or (row.status == "draft" and row.claimant_id != u["id"]):
+            fail(404, "Record not found")
+        if row.claimant_id != u["id"] and not u["canWriteFinance"]:
+            record(db, "finance.write.denied", u["id"], f"request:{request_id}", "upload")
+            db.commit()
+            fail(403, "Only the claimant or the finance founder can attach evidence")
+        if row.status in ("rejected", "withdrawn"):
+            fail(409, "This request is closed")
+    if event_id is not None:
+        if not u["canWriteFinance"] or (u["mfaRequired"] and not u["mfaEnabled"]):
+            record(db, "finance.write.denied", u["id"], f"event:{event_id}", "upload")
+            db.commit()
+            fail(403, "Only the designated finance founder can do this")
+        if not db.scalar(select(events.c.id).where(events.c.id == event_id)):
+            fail(404, "Record not found")
+
+
 def authenticated(request: Request, request_id=None, event_id=None):
     """Session, origin, CSRF, founder and target authority checks before any upload byte is read or scanned."""
     with Session(engine) as db:
@@ -1124,19 +1171,10 @@ def authenticated(request: Request, request_id=None, event_id=None):
             record(db, "finance.write.denied", u["id"])
             db.commit()
             fail(403, "Founder access required")
-        seat_holder = db.scalar(select(seat.c.holder).where(seat.c.id == 1)) == u["id"]
-        if request_id is not None:
-            r = db.execute(select(expense_requests.c.claimant_id, expense_requests.c.status).where(expense_requests.c.id == request_id)).first()
-            if r is None or (r.status == "draft" and r.claimant_id != u["id"]):
-                fail(404, "Record not found")
-            if r.claimant_id != u["id"] and not seat_holder:
-                record(db, "finance.write.denied", u["id"], f"request:{request_id}", "upload")
-                db.commit()
-                fail(403, "Only the claimant or the finance founder can attach evidence")
-        if event_id is not None and not seat_holder:
-            record(db, "finance.write.denied", u["id"], f"event:{event_id}", "upload")
-            db.commit()
-            fail(403, "Only the designated finance founder can do this")
+        from .crm import command_key
+
+        upload_target(db, u, request_id, event_id)
+        command_key(request)
         db.commit()
 
 
@@ -1155,13 +1193,7 @@ async def upload_request_file(i: int, request: Request):
     digest = hashlib.sha256(content).hexdigest()
 
     def run(db, u):
-        r = db.execute(select(expense_requests).where(expense_requests.c.id == i)).mappings().first()
-        if r is None or (r["status"] == "draft" and r["claimant_id"] != u["id"]):
-            fail(404, "Record not found")
-        if r["claimant_id"] != u["id"] and not u["canWriteFinance"]:
-            fail(403, "Only the claimant or the finance founder can attach evidence")
-        if r["status"] in ("rejected", "withdrawn"):
-            fail(409, "This request is closed")
+        upload_target(db, u, request_id=i)
         f = insert(db, finance_files, request_id=i, name=name, sha256=digest, content=content, uploaded_by=u["id"], at=now())
         request_log(db, u, i, "receipt.attached", name)
         return {"id": f}
@@ -1177,8 +1209,7 @@ async def upload_event_file(i: int, request: Request):
     digest = hashlib.sha256(content).hexdigest()
 
     def run(db, u):
-        if not db.scalar(select(events.c.id).where(events.c.id == i)):
-            fail(404, "Record not found")
+        upload_target(db, u, event_id=i)
         f = insert(db, finance_files, event_id=i, name=name, sha256=digest, content=content, uploaded_by=u["id"], at=now())
         audit(db, u, "evidence.attached")
         return {"id": f}
@@ -1438,25 +1469,9 @@ def finalize_statement(i: int, request: Request):
 
 
 def statement_gaps(db, start: date, end: date):
-    """Every bank account with postings or a balance needs finalized statements covering each day of
-    the period from its first posting. Cash-in-hand accounts have no statements."""
-    gaps = []
-    for a in db.execute(select(accounts.c.id, accounts.c.code, accounts.c.name).where(accounts.c.control == "bank")).mappings():
-        first = db.scalar(select(func.min(entries.c.effective_date)).join(lines, lines.c.entry_id == entries.c.id).where(lines.c.account_id == a["id"]))
-        if first is None or first > end:
-            continue
-        cursor = max(start, first)
-        for st in db.execute(
-            select(statements.c.start_date, statements.c.end_date)
-            .where(statements.c.account_id == a["id"], statements.c.status == "finalized", statements.c.end_date >= cursor, statements.c.start_date <= end)
-            .order_by(statements.c.start_date)
-        ):
-            if st.start_date > cursor:
-                break
-            cursor = max(cursor, st.end_date + timedelta(days=1))
-        if cursor <= end:
-            gaps.append(f"{a['code']} {a['name']}: {cursor.isoformat()} to {end.isoformat()}")
-    return gaps
+    from migrations.release_0012 import BANK_GAPS
+
+    return [f"{row.code}: coverage required from {row.first_gap} to {end}" for row in db.execute(text(BANK_GAPS), {"start": start, "end": end})]
 
 
 @router.post("/periods/{i:int}/close")

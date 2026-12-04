@@ -229,6 +229,7 @@ test("finance founder: post, reverse, approve requests, reconcile and report in 
 
   // 8. Statements reconcile to the journals (worked example in docs/archive/reports/PHASE_4_COMPLETION.md).
   // Income 5,000 − expenses (250 + 40 − 40 + 120) = net profit 4,630.
+  await page.clock.setFixedTime(new Date(today() + "T00:01:00+04:00"));
   await page.goto("/admin/accounts?view=reports&report=profit-and-loss");
   const report = page.getByRole("region", { name: "Profit and loss" });
   await expect(report.getByRole("row", { name: /Total income/ })).toContainText("5,000.00");
@@ -298,6 +299,7 @@ test("read-only founder requests a renewal payment and sees live, unchanged book
   await expect(page.getByText("Payment request sent to finance.")).toBeVisible();
   await expect(row.getByRole("link", { name: "Request open" })).toBeVisible();
   await capture(page, "subscriptions-founder-390", true);
+  await page.clock.setFixedTime(new Date(today() + "T00:01:00+04:00"));
   await page.goto("/admin/accounts?view=reports&report=balance-sheet");
   await expect(page.getByText("Liabilities and equity · balances")).toBeVisible();
   // A payment request posts nothing: assets are unchanged.

@@ -416,7 +416,7 @@ def project_profitability_report(db, u, p):
     ledger = {r["project_id"]: r for r in L.project_profitability(db, start, end)["rows"] if r["project_id"]}
     cl = B.party_names(db)
     rows_, totals = [], [ZERO] * 5
-    for pr in db.execute(select(projects).where(projects.c.archived == False).order_by(projects.c.id)).mappings():
+    for pr in db.execute(select(projects).order_by(projects.c.id)).mappings():
         led = ledger.get(pr["id"], {})
         quoted = q(db.scalar(select(func.coalesce(func.sum(documents.c.total), 0)).where(
             documents.c.kind == "quotation", documents.c.status == "accepted", documents.c.project_id == pr["id"], documents.c.accepted_on <= end)))
@@ -432,7 +432,7 @@ def project_profitability_report(db, u, p):
                    events.c.effective_date >= start, events.c.effective_date <= end)))
         income, costs = Decimal(led.get("income", "0")), Decimal(led.get("costs", "0"))
         budget = q(pr["budget"]) if pr["budget"] is not None else None
-        if not (income or costs or invoiced or quoted or pr["status"] in P.ACTIVE):
+        if not (income or costs or invoiced or quoted or (not pr["archived"] and pr["status"] in P.ACTIVE)):
             continue
         margin = income - costs
         pct = f"{margin * 100 / income:.1f}" if income else ""

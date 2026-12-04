@@ -1,9 +1,9 @@
 r"""Restore drill: prove an encrypted backup restores and reconciles, in an isolated scratch schema.
 
-Usage:  .venv\Scripts\python.exe scripts/restore_check.py [archive] [--env development|test] [--keep]
+Usage:  .venv\Scripts\python.exe scripts/restore_check.py [archive] [--env development|test|production] [--target-profile path] [--keep]
 
 Decrypts the archive (latest when omitted), checks every digest, restores the chosen schema into
-``masara_restore_drill`` with the custodian account, then verifies: row counts equal the manifest,
+a uniquely named scratch database with the custodian account, then verifies: row counts equal the manifest,
 every financial event has exactly one balanced journal, journals balance in total, allocations
 never exceed their items, every issued document's snapshot re-hashes to its recorded hash, and
 every PDF digest recorded in the database has its file in the archive, which is restored to a
@@ -12,7 +12,9 @@ scratch schema and folder are dropped afterwards unless --keep. Exits non-zero o
 Live schemas and the live document folder are never touched.
 """
 
+import argparse
 import hashlib
+import uuid
 import json
 import pathlib
 import shutil
@@ -24,40 +26,55 @@ import time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from backup import HIDDEN, OUT, PRIVATE, mysql_bin, open_archive, option_file  # noqa: E402
 
-SCRATCH = "masara_restore_drill"
-SCRATCH_DOCS = PRIVATE.parent / "restore-drill" / "documents"
-
 
 def main(argv):
-    keep = "--keep" in argv
-    env = argv[argv.index("--env") + 1] if "--env" in argv else "development"
-    args = [a for a in argv if not a.startswith("--") and a not in ("development", "test")]
-    archive = pathlib.Path(args[0]) if args else max(OUT.glob("*.backup"), key=lambda p: p.stat().st_mtime)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("archive", nargs="?", type=pathlib.Path)
+    parser.add_argument("--env", choices=("development", "test", "production"), default="development")
+    parser.add_argument("--target-profile", type=pathlib.Path, help="Private drill connection JSON with host, port, user, password and optional ssl_ca")
+    parser.add_argument("--keep", action="store_true")
+    args = parser.parse_args(argv)
+    env = args.env
+    archive = args.archive or max(OUT.glob("*.backup"), key=lambda p: p.stat().st_mtime)
+    scratch = "masara_restore_" + uuid.uuid4().hex
     started = time.monotonic()
     manifest, members = open_archive(archive)
     schema = manifest["schemas"][env]["schema"]
     expected = manifest["schemas"][env]["rows"]
-    cfg = json.loads((PRIVATE / "config.json").read_text())
+    if args.target_profile:
+        cfg = json.loads(args.target_profile.read_text())
+    else:
+        local = json.loads((PRIVATE / "config.json").read_text())
+        cfg = dict(host="127.0.0.1", port=33317, user="root", password=local["root"])
     import pymysql
 
-    root = pymysql.connect(host="127.0.0.1", port=33317, user="root", password=cfg["root"], autocommit=True)
+    tls = {}
+    client_tls = []
+    if cfg.get("ssl_ca"):
+        tls = dict(ssl_ca=cfg["ssl_ca"], ssl_verify_cert=True, ssl_verify_identity=True)
+        client_tls = ["--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=" + cfg["ssl_ca"]]
+    elif cfg["host"] not in ("127.0.0.1", "::1", "localhost"):
+        raise SystemExit("A remote drill target requires its trusted ssl_ca")
+    root = pymysql.connect(**{k: cfg[k] for k in ("host", "port", "user", "password")}, **tls, autocommit=True)
+    published = PRIVATE.parent / "restore-drill" / scratch / env
+    created = False
     failures = []
     try:
         with root.cursor() as c:
-            c.execute(f"DROP DATABASE IF EXISTS {SCRATCH}")
-            c.execute(f"CREATE DATABASE {SCRATCH} CHARACTER SET utf8mb4")
+            c.execute(f"CREATE DATABASE {scratch} CHARACTER SET utf8mb4")
+            created = True
         with tempfile.TemporaryDirectory(dir=PRIVATE) as tmp:
             sql = pathlib.Path(tmp) / "restore.sql"
             sql.write_bytes(members[f"sql/{schema}.sql"])
-            cnf = option_file(tmp, "root", cfg["root"])
+            cnf = option_file(tmp, cfg["user"], cfg["password"], cfg["host"], cfg["port"])
             with sql.open("rb") as stdin:
-                r = subprocess.run([mysql_bin("mysql"), f"--defaults-extra-file={cnf}", SCRATCH], stdin=stdin,
+                r = subprocess.run([mysql_bin("mysql"), f"--defaults-extra-file={cnf}", *client_tls, scratch], stdin=stdin,
                                    capture_output=True, creationflags=HIDDEN)
             if r.returncode:
                 raise SystemExit(f"Restore failed (exit {r.returncode}): {r.stderr.decode(errors='replace')[:200]}")
         restored_at = time.monotonic()
         with root.cursor() as c:
-            c.execute(f"USE {SCRATCH}")
+            c.execute(f"USE {scratch}")
             for table, n in expected.items():
                 c.execute(f"SELECT COUNT(*) FROM `{table}`")
                 got = c.fetchone()[0]
@@ -81,8 +98,6 @@ def main(argv):
                     failures.append(f"document {number}: snapshot does not re-hash to its recorded hash")
             c.execute("SELECT id, pdf_sha256 FROM documents WHERE pdf_sha256 IS NOT NULL")
             cached = {f"documents/{env}/{i}.pdf": d for i, d in c.fetchall()}
-            published = SCRATCH_DOCS / env
-            shutil.rmtree(SCRATCH_DOCS, ignore_errors=True)
             published.mkdir(parents=True)
             for name, digest in cached.items():
                 data = members.get(name)
@@ -98,13 +113,13 @@ def main(argv):
             c.execute("SELECT COALESCE(SUM(debit),0), COUNT(*) FROM journal_lines")
             total, lines = c.fetchone()
     finally:
-        if not keep:
+        if created and not args.keep:
             with root.cursor() as c:
-                c.execute(f"DROP DATABASE IF EXISTS {SCRATCH}")
-            shutil.rmtree(SCRATCH_DOCS.parent, ignore_errors=True)
+                c.execute(f"DROP DATABASE IF EXISTS {scratch}")
+            shutil.rmtree(published.parent, ignore_errors=True)
         root.close()
     elapsed = time.monotonic() - started
-    print(f"archive {archive.name} · schema {schema} → {SCRATCH} · {sum(expected.values())} rows · "
+    print(f"archive {archive.name} · schema {schema} -> {scratch} · {sum(expected.values())} rows · "
           f"{lines} journal lines, debits = credits = AED {total} · {len(cached)} issued PDF(s) restored and verified · "
           f"restore {restored_at - started:.1f}s · total {elapsed:.1f}s")
     for f in failures:

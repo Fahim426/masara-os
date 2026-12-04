@@ -37,6 +37,10 @@ def onboard(db, password):
     Existing accounts are never deleted: other users are retired (inactive, sessions and recovery
     tokens revoked) so assignments, history and audit records keep their references.
     """
+    # Succession takes the posting lock first (same order as every financial command), and the
+    # outgoing holder's sessions are revoked so no in-flight browser keeps seat authority.
+    if db.execute(text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='finance_lock'")).scalar():
+        db.execute(text("SELECT id FROM finance_lock WHERE id = 1 FOR UPDATE"))
     emails = [e for e, _, _ in FOUNDERS]
     ids = {}
     for email, name, title in FOUNDERS:
@@ -57,10 +61,6 @@ def onboard(db, password):
         db.execute(delete(sessions).where(sessions.c.user_id.in_(others)))
         db.execute(text("DELETE FROM identity_tokens WHERE user_id IN :ids").bindparams(bindparam("ids", others, expanding=True)))
     holder = ids[FOUNDERS[0][0]]
-    # Succession takes the posting lock first (same order as every financial command), and the
-    # outgoing holder's sessions are revoked so no in-flight browser keeps seat authority.
-    if db.execute(text("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='finance_lock'")).scalar():
-        db.execute(text("SELECT id FROM finance_lock WHERE id = 1 FOR UPDATE"))
     previous = db.scalar(select(seat.c.holder).where(seat.c.id == 1))
     if previous and previous != holder:
         db.execute(delete(sessions).where(sessions.c.user_id == previous))

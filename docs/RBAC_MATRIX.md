@@ -66,3 +66,5 @@ Enforced on the server; the UI hides what the server would refuse.
 ## Final refinements addendum
 
 Exactly four accounts are active: Shahin (finance seat), Fahim, Abner and Hafiz (Co-founder & CEO). None has the technical administrator flag. Designations are display titles only and confer no authority. Every active founder may change their own password (`POST /me/password`, current password and CSRF required); doing so signs out their other sessions. The Documents index is readable by founders and lists billing and finance sources only for accounts with finance read access; another founder's draft expense request files stay hidden.
+
+Opening reconciliation approval belongs to the designated finance founder and requires recent authentication. Each founder can read the approval state. During explicit production onboarding, the server exposes only activation, authentication, MFA and the finance setup routes listed in the release runbook. Normal business requests receive 503.

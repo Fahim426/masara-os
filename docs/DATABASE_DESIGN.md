@@ -267,3 +267,9 @@ Adds `company_profile`, `documents`, `document_lines`, `payments`, `payment_allo
 ## Final refinements addendum: migration 0008
 
 Adds `users.title` (display designation, default empty) and `users.password_initial` (boolean, default false) plus the `change_password(target, current_hash, replacement_hash, keep_session)` DEFINER procedure. Additive and reversible; no records are deleted. Retired accounts keep their rows, assignments and audit history with `active = 0` and no sessions. A dump is taken first with `scripts/backup.py`.
+
+## Migration 0012
+
+The finance routines lock the singleton and read current session, user and seat rows with locking reads. Sensitive actions also check the last verification time. The database checks issuer identity, canonical snapshot digest and journal or payment ownership when creating official documents. Line edits lock their parent. The close procedure checks bank coverage under READ COMMITTED.
+
+Runtime may append attributed opening reviews and read historical advance exceptions. Migration 0012 compares each existing advance debit with its funding as of posting and the author of its posted journal. It records exceptions without rewriting journals or settlements. Both startup and posting consult those exceptions.

@@ -443,7 +443,7 @@ def project_detail(i: int, ctx=Depends(access)):
 @router.patch("/{i:int}")
 def edit_project(i: int, b: pm.ProjectEdit, ctx=Depends(access)):
     db, u = ctx
-    old = one(db, projects, i)
+    old = one(db, projects, i, lock=True)
     version(old, b.version)
     data = b.model_dump(exclude_unset=True, exclude={"version"})
     if old["archived"] and data.get("archived") is not False:
@@ -455,15 +455,26 @@ def edit_project(i: int, b: pm.ProjectEdit, ctx=Depends(access)):
         fail(422, str(e))
     if "client_id" in data or "lead_id" in data:
         client_lead(db, merged["client_id"], merged["lead_id"])
-    if data.get("client_id") and data["client_id"] != old["client_id"]:
-        from migrations.runtime_v7 import documents
+    for field in ("client_id", "lead_id"):
+        if field in data and data[field] != old[field]:
+            from migrations.runtime_v7 import documents
 
-        billed = db.scalar(select(func.count()).select_from(documents).where(
-            documents.c.project_id == i, documents.c.client_id.is_not(None), documents.c.client_id != data["client_id"],
-            documents.c.status.in_(("issued", "accepted")), documents.c.kind.in_(("quotation", "invoice", "credit_note"))))
-        if billed:
-            fail(409, f"This project has {billed} issued quotation(s) or invoice(s) for its current client. "
-                      "Close or credit them first, or start a new project for the other client.")
+            party = documents.c[field]
+            conflict = select(documents.c.id).where(
+                documents.c.project_id == i, documents.c.number.is_not(None),
+                party.is_not(None), party.is_distinct_from(data[field]),
+            ).limit(1)
+            if field == "client_id":
+                from migrations.runtime_v6 import counterparties, lines
+
+                posted = select(lines.c.id).join(counterparties, counterparties.c.id == lines.c.counterparty_id).where(
+                    lines.c.project_id == i, counterparties.c.kind == "customer", counterparties.c.client_id.is_not(None),
+                    counterparties.c.client_id.is_distinct_from(data[field]),
+                ).limit(1)
+                if db.scalar(posted):
+                    fail(409, "This project has posted customer activity for its current client")
+            if db.scalar(conflict):
+                fail(409, "This project has issued documents for its current client or lead")
     if "name" in data and not data["name"]:
         fail(422, "Project name is required")
     who = names(db)

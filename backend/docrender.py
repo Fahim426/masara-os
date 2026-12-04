@@ -321,7 +321,7 @@ def render_pdf(page_html: str) -> bytes:
             # The child gets no database or application secrets: only what it needs to start.
             keep = {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE", "HOME",
                     "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "PLAYWRIGHT_BROWSERS_PATH"}
-            env = {k: v for k, v in os.environ.items() if k.upper() in keep or k.upper().startswith("MASARA_PDF_")}
+            env = {k: v for k, v in os.environ.items() if k.upper() in keep or k.upper() in {"MASARA_PDF_BROWSER_PATH", "MASARA_PDF_CHANNEL", "MASARA_PDF_NO_SANDBOX", "MASARA_PDF_DRY_RUN"}}
             if os.environ.get("MASARA_ENV") == "production":
                 # The Chromium sandbox cannot be switched off in production.
                 env = {k: v for k, v in env.items() if k.upper() not in ("MASARA_PDF_NO_SANDBOX", "MASARA_PDF_DRY_RUN")}

@@ -403,17 +403,55 @@ def test_production_postings_need_policy_and_cutover(books, admin_db, monkeypatc
     t, bank = today(), ids["1010"]
     body = dict(date=t.isoformat(), amount="10.00", description="Consulting", treatment="received", cash_account_id=bank, reference="GATE-1")
     assert nora.post("/transactions/income", body).status_code == 409
+    from backend import main, readiness
+    from backend.seed import FOUNDERS
+
+    monkeypatch.setattr(main, "PRODUCTION", True)
+    monkeypatch.setattr(readiness, "host_blockers", lambda: [])
+    def database_gate():
+        with admin_db.execution_options(isolation_level="READ COMMITTED").connect() as conn:
+            conn.execute(text("CALL assert_books_ready('income',:day)"), {"day": t})
+
+    with admin_db.connect() as db:
+        original = db.execute(text("SELECT id,email,admin,mfa_enabled FROM users WHERE active=1 ORDER BY id")).mappings().all()
+        profile = dict(db.execute(text("SELECT address,country,tax_policy_ref,cutover_date FROM company_profile WHERE id=1")).mappings().one())
     try:
         with admin_db.begin() as db:
-            db.execute(text("UPDATE company_profile SET tax_policy_ref='Synthetic test memo', cutover_date=:d WHERE id=1"), {"d": t})
+            for row, (email, _, _) in zip(original, FOUNDERS, strict=True):
+                db.execute(text("UPDATE users SET email=:e, admin=0,mfa_enabled=1 WHERE id=:i"), dict(e=email,i=row["id"]))
+            db.execute(text("UPDATE users SET mfa_enabled=0 WHERE id=:i"), {"i": original[-1]["id"]})
+        with pytest.raises(RuntimeError, match="MFA enrollment"):
+            main.startup_check()
+        monkeypatch.setattr(main, "ONBOARDING", True)
+        main.startup_check()
+        monkeypatch.setattr(main, "ONBOARDING", False)
+        with admin_db.begin() as db:
+            db.execute(text("UPDATE users SET mfa_enabled=1 WHERE id=:i"), {"i": original[-1]["id"]})
+            db.execute(text("UPDATE company_profile SET address='Test address',country='AE', tax_policy_ref='Synthetic test memo', cutover_date=:d WHERE id=1"), {"d": t})
         early = nora.post("/transactions/income", {**body, "date": (t - timedelta(days=1)).isoformat()})
         assert early.status_code == 422
-        nora.ok("/transactions/opening", {"date": (t - timedelta(days=1)).isoformat(), "description": "Opening bank", "reference": "OPEN-1",
+        opening = nora.ok("/transactions/opening", {"date": (t - timedelta(days=1)).isoformat(), "description": "Opening bank", "reference": "OPEN-1",
                                           "lines": [{"account_id": bank, "side": "debit", "amount": "5.00"}, {"account_id": ids["3000"], "side": "credit", "amount": "5.00"}]})
+        assert nora.post("/transactions/income", body).status_code == 409
+        review = dict(profile_version=nora.data("/profile", prefix=B)["version"], last_opening_change=opening["id"],
+                      zero_opening=False, tax_treatment="no_vat_charged", evidence="Synthetic reconciliation")
+        assert amir.post("/opening-review", review).status_code == 403
+        assert nora.post("/opening-review", {**review, "zero_opening": True}).status_code == 409
+        with pytest.raises(DBAPIError, match="not ready"):
+            database_gate()
+        nora.ok("/opening-review", review)
+        database_gate()
+        main.startup_check()
         nora.ok("/transactions/income", body)
+        rev = nora.ok(f"/events/{opening['id']}/reverse", dict(date=str(t), reason="Correct the opening"))
+        assert nora.post("/transactions/income", {**body, "reference":"GATE-2"}).status_code == 409
+        nora.ok("/opening-review", {**review, "last_opening_change": rev["id"], "zero_opening": True})
+        nora.ok("/transactions/income", {**body, "reference":"GATE-2"})
     finally:
         with admin_db.begin() as db:
-            db.execute(text("UPDATE company_profile SET tax_policy_ref='', cutover_date=NULL WHERE id=1"))
+            db.execute(text("UPDATE company_profile SET address=:address,country=:country,tax_policy_ref=:tax_policy_ref,cutover_date=:cutover_date WHERE id=1"), profile)
+            for row in original:
+                db.execute(text("UPDATE users SET email=:email,admin=:admin,mfa_enabled=:mfa_enabled WHERE id=:id"), dict(row))
 
 
 # ---------- R09, R10, R26: authentication ----------
@@ -464,6 +502,27 @@ def test_known_device_is_not_locked_out_by_account_wide_attempts(client, account
     finally:
         with admin_db.begin() as db:
             db.execute(text("DELETE FROM login_buckets"))
+
+
+def test_unfamiliar_browser_under_account_load_can_complete_mfa(client, accounts, admin_db):
+    from test_phase7 import csrf_headers
+
+    account = accounts[3]
+    uid, secret, original = mfa_user(admin_db, account["email"])
+    try:
+        with admin_db.begin() as db:
+            db.execute(text("INSERT INTO login_buckets(bucket, `window`, attempts) VALUES (:b,:w,31) "
+                            "ON DUPLICATE KEY UPDATE attempts=31"), {"b": digest("login:"+account["email"]), "w": now()//600})
+        wrong = sign_in(client, {**account, "password": "incorrect-passphrase"})
+        assert wrong.status_code == 200 and wrong.json()["mfa"]
+        assert client.get(PREFIX + "/me").status_code == 401
+        again = sign_in(client, account)
+        assert again.json() == wrong.json()
+        assert client.post(PREFIX+"/auth/mfa", json={"code": totp(secret, now()//30)}, headers=csrf_headers(client)).status_code == 200
+        assert client.get(PREFIX + "/me").status_code == 200
+    finally:
+        with admin_db.begin() as db:
+            db.execute(update(users).where(users.c.id==uid).values(**original))
 
 
 def test_expired_session_denials_are_recorded_once_per_window(client, accounts, admin_db):

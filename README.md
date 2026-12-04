@@ -1,6 +1,6 @@
 # MASARA OS · Local founder workspace
 
-Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in with one of the four founder accounts below. They share one initial password, kept in `.local/private/founder-initial-password.txt` (restricted to the Windows account running setup and excluded from source control). Each founder must change it in **Settings → Change password**; production is blocked until they do. Browser automation uses a separate set of synthetic accounts that exist only in the test schema.
+Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in with one of the four founder accounts below. They share one initial password, kept in `.local/private/founder-initial-password.txt` (restricted to the Windows account running setup and excluded from source control). Each founder activates through an individual custodian-issued code. The shared password opens no session. Browser automation uses a separate set of synthetic accounts that exist only in the test schema.
 
 | Account | Designation | Authority |
 |---|---|---|
@@ -98,18 +98,25 @@ $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe scripts/preflight.py               # production gate (needs MASARA_ENV set); exits 1 while blockers remain
 ```
 
-`scripts/local.py migrate` applies migrations up to 0011:
+`scripts/local.py migrate` applies migrations up to 0012.
+
 - 0009: separate auth identity, two-factor, credential epoch, issued-document triggers, file hashes and seat checks
 - 0010: tax-policy reference and cutover date
 - 0011: postings, closes and allocations bound to the seat holder's live session; advances as open items; per-kind document lifecycle; bank references; stored report previews
 
+Migration 0012 adds current database authorization checks, document issue provenance and opening reviews.
+
 The shared initial password opens no session. Each founder activates with an individual custodian code (`--activate`) on the Activate or reset page. Preflight checks:
 - the exact four-founder roster and the seat holder
 - activation and two-factor for every founder
-- the recorded tax policy and cutover date
+- statutory details, the recorded tax policy, cutover date and an opening review for the current ledger and policy
 - the scanner, backup key and production profile
 
-It is expected to fail until the founder, accountant and hosting steps in the [Phase 7 report](docs/CONSOLIDATED_REMEDIATION_REPORT.md#remaining-blockers) are done. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
+For an authorized future production onboarding, the host must pass the scanner, key, profile and roster checks. Set `MASARA_ONBOARDING=1` with `MASARA_ENV=production` for the restricted setup service. Use the existing login, activation and MFA routes. The seat holder can read the chart, counterparties and events, edit the company profile, record openings and approve their reconciliation. The opening-review GET and POST contract is in [API design](docs/API_DESIGN.md). Run preflight and restart without the onboarding flag for normal service. A local profile always reports a production blocker.
+
+Restore checks accept `--env production` and `--target-profile <private-json>` for a dedicated recovery host. Supply `host`, `port`, `user`, `password` and, for a remote host, `ssl_ca`. The drill creates its own unique schema and PDF folder. Keep the archive and its separate encryption key in custodian-controlled storage.
+
+Preflight is expected to fail until the founder, accountant and hosting steps in the [Phase 7 report](docs/CONSOLIDATED_REMEDIATION_REPORT.md#remaining-blockers) are done. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
 
 ## Finance database notes
 

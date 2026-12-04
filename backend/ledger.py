@@ -186,6 +186,30 @@ def claimant_for(db, user_id, name):
     )
 
 
+def check_project_party(db, project_id, client_id, lead_id=None):
+    """A project may only be billed to its own client (or, before conversion, its own lead)."""
+    if not project_id:
+        return
+    pr = db.execute(select(projects.c.client_id, projects.c.lead_id).where(projects.c.id == project_id).with_for_update()).first()
+    if pr is None:
+        fail(422, "Unknown project")
+    if client_id and pr.client_id and pr.client_id != client_id:
+        fail(422, "The project belongs to a different client")
+    if not client_id and lead_id and pr.lead_id and pr.lead_id != lead_id:
+        fail(422, "The project belongs to a different lead")
+
+
+def resolve_customer(db, client_id, counterparty_id):
+    if not counterparty_id and client_id:
+        counterparty_id = customer_for_client(db, client_id)
+    if counterparty_id:
+        party = counterparty(db, counterparty_id, "customer")
+        if client_id and party["client_id"] != client_id:
+            fail(422, "The customer account belongs to a different client")
+        return party
+    return None
+
+
 def project_ok(db, project_id):
     if project_id and not db.scalar(select(projects.c.id).where(projects.c.id == project_id)):
         fail(422, "Unknown project")
@@ -322,7 +346,10 @@ def check_lines(db, kind, rows):
                 fail(422, f"Account {a['code']} accepts customers only")
             if a["control"] == "payable" and cp["kind"] not in ("supplier", "claimant"):
                 fail(422, f"Account {a['code']} accepts suppliers or claimants only")
-        project_ok(db, l.project_id)
+        if l.project_id and l.counterparty_id and cp["kind"] == "customer" and kind != "reversal":
+            check_project_party(db, l.project_id, cp["client_id"])
+        else:
+            project_ok(db, l.project_id)
     debit, credit = sum(l.debit for l in rows), sum(l.credit for l in rows)
     if debit != credit:
         fail(422, f"Debits (AED {s(debit)}) must equal credits (AED {s(credit)})")
@@ -331,21 +358,11 @@ def check_lines(db, kind, rows):
 
 
 def readiness_gate(db, kind, d: date):
-    """Production books start at the recorded cutover under a recorded, accountant-approved tax policy.
-
-    Only opening balances may be dated before the cutover. The policy content itself is the
-    accountant's decision; this only refuses postings until it is recorded."""
     from .config import PRODUCTION
+    from .readiness import posting
 
-    if not PRODUCTION:
-        return
-    from migrations.runtime_v7 import company_profile
-
-    p = db.execute(select(company_profile.c.tax_policy_ref, company_profile.c.cutover_date).where(company_profile.c.id == 1)).first()
-    if p is None or not p.tax_policy_ref or not p.cutover_date:
-        fail(409, "Record the accountant-approved tax policy reference and the cutover date in the company profile before posting")
-    if d < p.cutover_date and kind != "opening":
-        fail(422, f"Postings before the cutover date {p.cutover_date.isoformat()} belong to the previous books. Use opening balances")
+    if PRODUCTION:
+        posting(db, kind, d)
 
 
 def norm_ref(value):
@@ -355,11 +372,43 @@ def norm_ref(value):
 CASH_EXEMPT = ("transfer", "reversal", "opening")
 
 
+def claimant_capacity(db, account_id, party_id, day):
+    """Lowest payable balance from day forward, including subsequent dated corrections."""
+    movement = func.sum(lines.c.credit - lines.c.debit)
+    history = db.execute(
+        select(entries.c.effective_date, movement)
+        .join(lines, lines.c.entry_id == entries.c.id)
+        .where(lines.c.account_id == account_id, lines.c.counterparty_id == party_id)
+        .group_by(entries.c.effective_date).order_by(entries.c.effective_date)
+    ).all()
+    balance = sum((amount for when, amount in history if when <= day), ZERO)
+    available = balance
+    for when, amount in history:
+        if when > day:
+            balance += amount
+            available = min(available, balance)
+    return available
+
+
+def check_claimant_payables(db, rows, day):
+    payable = control_account(db, "payable")["id"]
+    reductions = {}
+    for row in rows:
+        if row.account_id == payable and row.counterparty_id:
+            party = row.counterparty_id
+            reductions[party] = reductions.get(party, ZERO) + row.debit - row.credit
+    for party, amount in reductions.items():
+        if amount > 0 and counterparty(db, party)["kind"] == "claimant":
+            available = claimant_capacity(db, payable, party, day)
+            if amount > available:
+                fail(422, f"The amount exceeds what is owed (AED {s(available)})")
+
+
 def cash_duplicate(db, kind, rows, d: date, counterparty_id, bank_ref):
     """One bank movement is recorded once, whichever route records it.
 
     A cash line matches a live (unreversed) cash movement on the same account, side, amount and
-    date when both carry the same bank reference, or when neither has a reference and both are for
+    date when both carry the same bank reference, or when a reference is missing and both are for
     the same customer or supplier. Transfers, openings and reversals are not movements to match."""
     if kind in CASH_EXEMPT:
         return
@@ -371,9 +420,10 @@ def cash_duplicate(db, kind, rows, d: date, counterparty_id, bank_ref):
             continue
         side = lines.c.debit if l.debit > 0 else lines.c.credit
         amount = l.debit if l.debit > 0 else l.credit
-        reversed_ids = select(events.c.reverses).where(events.c.reverses.is_not(None))
+        reversed_ids = select(events.c.reverses).where(events.c.reverses.is_not(None), events.c.effective_date <= d)
         found = db.execute(
-            select(events.c.number, events.c.reference, events.c.bank_reference, events.c.counterparty_id,
+            select(events.c.number, events.c.reference, events.c.bank_reference,
+                   func.coalesce(lines.c.counterparty_id, events.c.counterparty_id).label("party"),
                    payments.c.reference.label("pay_ref"), payments.c.id.label("pay_id"))
             .select_from(lines)
             .join(entries, entries.c.id == lines.c.entry_id)
@@ -384,7 +434,7 @@ def cash_duplicate(db, kind, rows, d: date, counterparty_id, bank_ref):
         ).mappings().all()
         for f in found:
             other = f["bank_reference"] if f["bank_reference"] is not None else norm_ref(f["pay_ref"] if f["pay_id"] else f["reference"])
-            if (bank_ref and other == bank_ref) or (not bank_ref and not other and f["counterparty_id"] == counterparty_id):
+            if (bank_ref and other == bank_ref) or ((not bank_ref or not other) and f["party"] == (l.counterparty_id or counterparty_id)):
                 fail(409, f"This bank movement (AED {s(amount)} on {d.isoformat()}"
                           + (f", reference {bank_ref}" if bank_ref else "") + f") is already recorded as {f['number']}. "
                           "Record it once; if it is a separate movement, enter its own bank reference.")
@@ -394,6 +444,8 @@ def gateway_error(err: DBAPIError):
     code = getattr(err.orig, "args", [None])[0]
     message = str(getattr(err.orig, "args", ["", ""])[1]) if code else ""
     if code == 1644:
+        if "signed-in finance founder" in message:
+            fail(403, message)
         invalid = message.startswith(("A journal needs", "Each line", "Unknown"))
         fail(422 if invalid else 409, message)
     if code == 1062:
@@ -431,9 +483,10 @@ def post(
         fail(422, "Future-dated postings are not allowed")
     if source and source[0] not in SOURCE_KINDS:
         fail(422, "Unsupported source document")
-    readiness_gate(db, kind, d)
+    readiness_gate(db, "opening_reversal" if kind == "reversal" and treatment == "opening" else kind, d)
     ensure_period(db, d)
     total = check_lines(db, kind, rows)
+    check_claimant_payables(db, rows, d)
     if kind == "opening" and any(l.debit > 0 and account(db, l.account_id)["control"] == "advance" for l in rows):
         fail(422, "Opening customer advances are credits. Record the advance itself, not its use")
     bank_ref = norm_ref(reference if bank_reference is None else bank_reference)

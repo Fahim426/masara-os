@@ -1,6 +1,6 @@
 # MASARA OS · Project status
 
-**Updated 3 December 2026 (rule remediation after final verification complete locally).** Local development only. Nothing is deployed.
+**Updated 4 December 2026. Release corrections are ready for founder review. Production remains NO-GO.**
 
 | Phase | State | Evidence |
 |---|---|---|
@@ -13,38 +13,21 @@
 | 6 · Reports and system integration | Complete and verified locally · awaiting founder review | [Phase 6 report](docs/archive/reports/PHASE_6_COMPLETION.md) |
 | Final refinements before Phase 7 | Complete and verified locally · awaiting founder review | [Refinements report](docs/FINAL_REFINEMENTS_REPORT.md) |
 | Pre-production cleanup | Complete and verified locally · awaiting founder review | [Cleanup report](docs/CLEANUP_REPORT.md) |
-| 7 · Security and financial-integrity remediation | Complete and verified locally · **NO-GO for production** until the founder, accountant and hosting blockers are done · awaiting independent Codex verification | [Consolidated remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md) |
-| 7b · Rule remediation after [final verification](docs/FINAL_VERIFICATION_REPORT.md) | Complete locally except R16 · **NO-GO for production** · awaiting independent Codex verification | [Rule remediation report](docs/RULE_REMEDIATION_REPORT.md) |
+| 7 · Security and financial-integrity remediation | Implemented locally. Subsequent verification and corrections are recorded below. | [Consolidated remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md) |
+| 7b · Rule remediation after [final verification](docs/FINAL_VERIFICATION_REPORT.md) | Reviewed at 8553769. The findings and their corrections are recorded below. | [Rule remediation report](docs/RULE_REMEDIATION_REPORT.md) |
+| Remaining release blockers | Nine failures, ten locally actionable partial findings and Dubai report dates corrected locally. Awaiting founder review. | [Release corrections](docs/RELEASE_CORRECTIONS_REPORT.md) |
 
 ## Last checkpoint
 
-**Rule remediation committed (see `git log`, message "Rule remediation after final verification").** Stop here for independent Codex verification. Do not deploy.
+**Correct remaining local release blockers** follows the [independent review of 8553769](docs/RULE_VERIFICATION_REPORT.md). Migration 0012 is installed in both local schemas. Prior migration files and existing business records were preserved.
 
-- **Done:**
-  - All 12 failed and 19 partially verified items from the final verification were addressed at the rule level ([report](docs/RULE_REMEDIATION_REPORT.md)).
-  - Advances are now allocated open items.
-  - The database binds posting, closing and settlement to the seat holder's live session and takes the finance lock.
-  - Each document kind has its own lifecycle trigger, with frozen fields.
-  - Cash duplicates are detected across billing and finance.
-  - Close requires bank-statement coverage.
-  - Every production posting passes a readiness gate.
-  - Initial accounts open no session.
-  - Report snapshots, verified backup and restore of PDFs and snapshot hashes, and atomic MFA consumption were added.
-- **Migration 0011** is applied to development and test. It is additive, except for the replaced routines and triggers, which are restored on downgrade.
-- **Open software item:** R16. Startup refuses a wrong roster but not the other preflight blockers.
-- **External:** R08, R15, R18, R19, R20, R24 to R27, R30 and R31, owned by founders, the accountant or hosting (see the report).
-- **Verification (sequential):**
-  - Pytest: 153 passed
-  - Browser: 16 passed
-  - Vitest: 23 passed
-  - tsc, lint and build: clean
-  - Online `npm audit`: 0
-  - Restore drill: passed for development, test and populated test
-  - App restarted; `verify_founders.py` passed
-- **Backups:** `masara-post-rule-integrity-20261203-210253.backup` and `masara-post-rule-integrity-populated-20261203-210443.backup` in `.local/backups`.
-- **Previous checkpoint:** Phase 7 at c719108. Its blockers B1 to B9 still apply.
+- The verified pre-change backup is `masara-pre-release-corrections-20261204-055023.backup`. The populated test restore balanced at AED 5,700.00 on each side and verified both issued PDFs on a second local MySQL instance.
+- The corrected workflows were checked against real InnoDB, including backdated operations, reversals, concurrent changes and Dubai midnight. A synthetic production-profile rehearsal passed preflight only after all four founders enrolled MFA and the finance founder approved the opening reconciliation.
+- The actual workspace remains blocked for production. The correction report records test results, outstanding sign-offs and hosting evidence. [Release corrections report](docs/RELEASE_CORRECTIONS_REPORT.md)
 
 ## History
+
+Rule remediation was checkpointed at 8553769 after the Phase 7 checkpoint c719108. The independent review above reopened nine failures and ten partial findings.
 
 Phases 1 to 4 were approved at checkpoints ed86407 (Phase 3) and de65771 (Phase 4); Phases 5 and 6 at 75bdb80; final refinements at c611e6f. Each phase's evidence, worked AED reconciliations and limitations are in `docs/archive/reports`. Backups taken before each migration are in `.local/backups`.
 
@@ -64,4 +47,4 @@ Phases 1 to 4 were approved at checkpoints ed86407 (Phase 3) and de65771 (Phase 
 
 ## Next
 
-Founder review of Phases 5 and 6 and the final refinements. Before real use each founder sets a unique password, and the finance founder enters company and bank details in Settings, chooses a cutover date, posts opening balances and decides the VAT policy. Phase 7 needs separate approval. Open items are in the Phase 4, 5 and 6 reports' limitations.
+Founder review of this checkpoint, Phases 5 and 6, and the final refinements. Before production, each founder needs individual activation and MFA. The accountant and finance founder must confirm the statutory profile, tax policy, cutover and reconciled openings. Hosting and the website owner must supply the outstanding operating evidence. Deployment requires separate authorization. [Open requirements](docs/RELEASE_CORRECTIONS_REPORT.md#external-requirements)

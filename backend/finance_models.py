@@ -135,6 +135,14 @@ class RecognizePrepaidIn(Model):
     through: date
 
 
+class OpeningReviewIn(Model):
+    evidence: Annotated[str, Field(min_length=1, max_length=200)]
+    zero_opening: bool
+    tax_treatment: Literal["no_vat_charged"]
+    profile_version: int
+    last_opening_change: int
+
+
 class StatementLineIn(Model):
     date: date
     description: Annotated[str, Field(max_length=300)] = ""

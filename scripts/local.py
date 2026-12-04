@@ -295,6 +295,8 @@ def setup(config=None):
                 "payments": "SELECT,INSERT",
                 "payment_allocations": "SELECT,INSERT",
                 "document_events": "SELECT,INSERT",
+                "advance_history_issues": "SELECT",
+                "opening_reviews": "SELECT,INSERT",
                 "report_snapshots": "SELECT,INSERT",
             }.items():
                 c.execute(

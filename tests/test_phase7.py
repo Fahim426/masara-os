@@ -306,6 +306,13 @@ def test_initial_password_never_identifies_a_founder(client, accounts, admin_db)
         code = issue(user["email"], "activate")
         weak = client.post(PREFIX + "/auth/activate", json={"token": code, "password": user["email"].split("@")[0] + "-chosen-words-9"}, headers=csrf_headers(client))
         assert weak.status_code == 422
+        # A founder can establish a new device with an individual custodian code even
+        # when unrelated attempts have exhausted the anonymous account bucket.
+        from backend.security import digest
+        client.cookies.clear()
+        with admin_db.begin() as db:
+            db.execute(text("INSERT INTO login_buckets(bucket,`window`,attempts) VALUES (:key,:w,31) "
+                            "ON DUPLICATE KEY UPDATE attempts=31"), {"key": digest("login:" + user["email"]), "w": now()//600})
         done = client.post(PREFIX + "/auth/activate", json={"token": code, "password": "a-fresh-individual-passphrase"}, headers=csrf_headers(client))
         assert done.status_code == 200, done.text
         assert sign_in(client, {**user, "password": "a-fresh-individual-passphrase"}).status_code == 200
