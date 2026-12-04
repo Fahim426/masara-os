@@ -1,6 +1,6 @@
 """Phase 7 remediation regressions. Each test reproduces a confirmed audit defect and asserts the fix.
 
-Audit probes P1-P6 (docs/CLAUDE_SECURITY_AUDIT.md) asserted the defective behaviour; they are
+Audit probes P1-P6 asserted the defective behaviour; they are
 restated here with the corrected expectation. Runs only against the isolated test schema.
 """
 

@@ -102,7 +102,7 @@ Paths below use `/api/erp/v1/crm/`. All four local founders have company-wide CR
 | `enquiries`, `enquiries/{id}`, `meetings`, `meetings/{id}` | Create and revise enquiries or meeting records. Enquiries have a list, and profiles include linked meetings |
 | `followups`, `followups/{id}`, `communications` | Schedule, list by owner/due state, complete/reopen, record communications |
 | `files`, `files/{id}`, `leads.csv` | Authenticated private upload/download and filtered, formula-protected CSV |
-| `overview?days=7\|30\|90\|365` | Period-aware metrics computed from MySQL, see the [metric definitions](archive/reports/PHASE_2_COMPLETION.md#metric-definitions) |
+| `overview?days=7\|30\|90\|365` | Period-aware metrics computed from MySQL, see the [CRM metrics](#crm-metrics) |
 | `duplicates` | Possible duplicate leads (blocking unless a reason is given) and existing clients with matching name, email or phone (informational) |
 | `activity`, `activity.csv`, `clients.csv` | Paged company activity with actor and record names, and formula-protected exports of the activity record and client directory |
 
@@ -112,7 +112,7 @@ Collections accept `page` and `size` (maximum 100). The lead list and export sha
 
 ## Implemented local projects contract (Phase 3)
 
-Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-only access, session, exact origin and CSRF, a UUID `Idempotency-Key` on creates, a `version` on project and task edits (HTTP 409 when stale) and one serialized write lock. Writes and their `project_events` rows commit together. Archived projects refuse writes. Metric definitions are in the [Phase 3 report](archive/reports/PHASE_3_COMPLETION.md#metric-definitions).
+Paths below use `/api/erp/v1/projects`. The CRM rules apply unchanged: founder-only access, session, exact origin and CSRF, a UUID `Idempotency-Key` on creates, a `version` on project and task edits (HTTP 409 when stale) and one serialized write lock. Writes and their `project_events` rows commit together. Archived projects refuse writes. Metric definitions are in [Project metrics](#project-metrics).
 
 | Resource | Operations |
 |---|---|
@@ -159,3 +159,32 @@ Errors: 422 for invalid input or an unbalanced journal, 409 for a closed period,
 ## Opening reconciliation
 
 `GET /api/erp/v1/finance/opening-review` returns the current profile version, last opening change, zero-opening status and approval status. The finance founder submits the reviewed `profile_version`, `last_opening_change`, `zero_opening`, `tax_treatment` (`no_vat_charged`) and a nonempty `evidence` reference to `POST` on the same path. The command requires CSRF, idempotency and recent authentication. Changed evidence inputs return 409. Finance events and their lines remain available to review the amounts.
+
+## CRM metrics
+
+All figures come from MySQL at request time. Periods are inclusive Dubai calendar dates, converted to half-open UTC instants. Archived leads are excluded everywhere.
+
+| Metric | Definition |
+|---|---|
+| Open pipeline | Sum of opportunity estimates on leads in New, Contacted, Qualified, Discussion, Proposal or Negotiation. It is an estimate, never revenue. Leads without an estimate are counted separately as `missing_estimates`. |
+| New leads | Leads created in the period. These form the cohort. |
+| Conversion | Cohort leads now Won ÷ cohort leads. |
+| Won / Lost in period | Leads whose `won_at` / `lost_at` falls in the period, with the won estimate total. |
+| Win rate | Won ÷ (Won + Lost) across all unarchived leads. |
+| Active | Leads in any open stage. |
+| My follow-ups | Your open follow-ups that are overdue or due within the next 7 days. Company figures cover every founder. |
+| Leads by source | Count per recorded source. Each lead has exactly one source. |
+| Lead ownership | Per founder: open count, open estimate and wins. |
+
+## Project metrics
+
+| Figure | Definition |
+|---|---|
+| Progress | Done ÷ live (unarchived) tasks, subtasks included, rounded to a whole percent. With no tasks, completed ÷ total milestones. A *Completed* project is 100 %. |
+| Health | *Completed*, *Cancelled* or *On hold* when the status says so. Otherwise *Overdue* when the deadline has passed, *At risk* when any task is overdue or the deadline is within seven days and progress is below 75 %, else *On track*. |
+| Active projects | Unarchived projects with status Planning, Active or On hold. |
+| Open / overdue tasks | Live tasks not Done; overdue means a deadline before today (Asia/Dubai). |
+| Completed this week | Tasks whose completion time falls Monday 00:00 to Sunday 24:00, Dubai time. |
+| Hours | Sum of logged minutes ÷ 60. *Effort used* is logged ÷ estimated hours. |
+| Daily updates expected | One per founder for each weekday (Monday to Friday) of the week up to today. |
+| Planned budget | A planning figure only. It is never counted as revenue, cost or profit. Profitability uses posted revenue and expenses. |

@@ -10,7 +10,6 @@ test-results/
 playwright-report/
 .ruff_cache/
 .dist/
-frontend/test-results/
 # Source brand kit (large reference assets). The app ships byte copies in frontend/public/brand.
 masara-ai-brand-kit-reference/
 *.tsbuildinfo

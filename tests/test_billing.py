@@ -18,7 +18,7 @@ from sqlalchemy import text
 from backend.config import ORIGIN, PREFIX
 from backend.crm import today
 from backend.numwords import dirhams_in_words
-from test_finance import F, Founder, books, client_and_project  # noqa: F401  (fixture re-export)
+from test_finance import books, client_and_project  # noqa: F401  (fixture re-export)
 
 B = PREFIX + "/billing"
 D = Decimal

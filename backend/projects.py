@@ -6,11 +6,10 @@ Budgets and hours are delivery planning figures: they are never revenue or
 expenses and nothing here posts to finance.
 """
 
-import hashlib
 import re
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import and_, func, or_, select
 from migrations.runtime_v5 import (
@@ -36,7 +35,6 @@ from .crm import (
     insert,
     now,
     one,
-    out,
     owner,
     rows,
     today,

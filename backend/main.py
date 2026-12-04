@@ -1,5 +1,4 @@
 import secrets
-from pathlib import Path
 from urllib.parse import quote
 from fastapi import FastAPI, APIRouter, Depends, Request, Response, HTTPException
 from fastapi.encoders import jsonable_encoder

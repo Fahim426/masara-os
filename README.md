@@ -45,7 +45,7 @@ Rebuild with `npm.cmd run build` in `frontend` after editing UI sources. The HTT
 
 Private MySQL listens on `127.0.0.1:33317`. The development and test schemas are `masara_phase1_development` and `masara_phase1_test`. Each has distinct runtime and migration credentials. Configuration rejects other environment names, takes no external database URL and fixes the host and port. Runtime credentials can read user metadata and append audit events. They cannot update user privileges, change the finance seat or alter audit history.
 
-For migration-only setup from the repository root run `.venv\Scripts\python.exe scripts/local.py`. It starts/checks the dedicated MySQL instance, upgrades each schema to Alembic head, applies grants and seeds only empty user sets. To upgrade schemas and reapply grants without resetting the `.local/private` ACL, run `.venv\Scripts\python.exe scripts/local.py migrate`. Take a dump first; see the phase reports for the backup pattern. To inspect a single schema:
+For migration-only setup from the repository root run `.venv\Scripts\python.exe scripts/local.py`. It starts/checks the dedicated MySQL instance, upgrades each schema to Alembic head, applies grants and seeds only empty user sets. To upgrade schemas and reapply grants without resetting the `.local/private` ACL, run `.venv\Scripts\python.exe scripts/local.py migrate`. Take a verified encrypted backup first using the command below. To inspect a single schema:
 
 ```powershell
 $env:MASARA_ENV = 'development'
@@ -53,13 +53,13 @@ $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe -m alembic history
 ```
 
-Development and test are the only recognized values. Keep `.local` private. It includes passwords, the self-signed key, data files, build caches and logs. Repeated setup preserves existing founder passwords. A password changed through recovery supersedes the initial handoff value.
+Local setup manages the development and test schemas. Keep `.local` private. It includes passwords, the self-signed key, data files, build caches and logs. Repeated setup preserves existing founder passwords. A password changed through recovery supersedes the initial handoff value.
 
 ## Sessions and local recovery
 
 Open the account menu and select **Manage sessions** to view your current and other active sessions. You can revoke another session you own or sign out of the current one. Sessions expire after 30 minutes of inactivity or 12 hours in total.
 
-For local recovery, the trusted machine operator verifies the synthetic account owner and issues a short-lived code:
+For local recovery, the trusted machine operator verifies the account owner and issues a short-lived code:
 
 ```powershell
 $env:MASARA_ENV = 'development'
@@ -82,7 +82,9 @@ npm.cmd run e2e
 Pop-Location
 ```
 
-The browser suite empties the finance tables of the isolated test schema before it runs, then writes desktop, tablet, mobile and dark-mode captures to the git-ignored `.local/screenshots` (set `MASARA_SHOTS` to another folder to keep a set as evidence; reviewed sets are archived in [docs/archive/screenshots](docs/archive/screenshots/)). After signing in, open [CRM and sales](https://127.0.0.1:8443/admin/crm), [Projects](https://127.0.0.1:8443/admin/projects), [My Workspace](https://127.0.0.1:8443/admin/workspace), [Finance](https://127.0.0.1:8443/admin/accounts) or [Subscriptions & Renewals](https://127.0.0.1:8443/admin/subscriptions). The [Phase 5 report](docs/archive/reports/PHASE_5_COMPLETION.md) records quotations, invoices, payments, document rendering and migration 0007; the [Phase 6 report](docs/archive/reports/PHASE_6_COMPLETION.md) records reports, timelines, search and notifications. Screenshots are in [Phase 5](docs/archive/screenshots/phase5/) and [Phase 6](docs/archive/screenshots/phase6/); synthetic sample PDFs are in [docs/samples](docs/samples/) and regenerate with `.venv\Scripts\python.exe scripts/sample_documents.py`. PDF generation needs Node and Playwright (`npm ci` in `tools/pdf`, or the frontend install) and a Chromium engine: Microsoft Edge on Windows, or on Linux Playwright's own Chromium (`npx playwright-core install chromium`, free; set `MASARA_PDF_NO_SANDBOX=1` inside containers, `MASARA_PDF_BROWSER_PATH` or `MASARA_PDF_CHANNEL` to choose a browser). Documents are set in DM Sans, embedded from local files. The [Phase 4 report](docs/archive/reports/PHASE_4_COMPLETION.md) records the accounting rules, migration 0006, worked AED examples, verification and limitations. The [Phase 3 report](docs/archive/reports/PHASE_3_COMPLETION.md) records the delivery features, migration 0005, verification and limitations. The [Phase 2 report](docs/archive/reports/PHASE_2_COMPLETION.md) records migration, verification and limitations. See the [Phase 1 completion report](docs/archive/reports/PHASE_1_COMPLETION.md) for verified results, file inventory and limitations. The [requirements index](docs/PRODUCT_REQUIREMENTS.md) links to the longer-term architecture.
+The browser runner clears the isolated test books before each spec. Captures go to the ignored `.local/screenshots` folder. Set `MASARA_SHOTS` to select another destination. The test server serves `frontend/dist`, so rebuild after changing UI sources.
+
+For PDF proofing, run `.venv\Scripts\python.exe scripts/sample_documents.py`. It generates synthetic examples in `.local/sample-pdfs`. The renderer embeds DM Sans and needs Node, Playwright (the frontend install or `npm ci` in `tools/pdf`) and Chromium. On Windows it uses Edge. On Linux install Playwright Chromium with `npx playwright-core install chromium`. Use `MASARA_PDF_BROWSER_PATH` or `MASARA_PDF_CHANNEL` to select a browser. Production requires a sandboxed renderer.
 
 ## Founder accounts, backups and release checks
 
@@ -116,7 +118,7 @@ For an authorized future production onboarding, the host must pass the scanner, 
 
 Restore checks accept `--env production` and `--target-profile <private-json>` for a dedicated recovery host. Supply `host`, `port`, `user`, `password` and, for a remote host, `ssl_ca`. The drill creates its own unique schema and PDF folder. Keep the archive and its separate encryption key in custodian-controlled storage.
 
-Preflight is expected to fail until the founder, accountant and hosting steps in the [Phase 7 report](docs/CONSOLIDATED_REMEDIATION_REPORT.md#remaining-blockers) are done. `scripts/browser_tests.py` empties the test books before **each** spec file, so specs are independent and order does not matter.
+Production requires all external sign-offs in [project status](PROJECT_STATUS.md) and a passing preflight on the target host.
 
 ## Finance database notes
 

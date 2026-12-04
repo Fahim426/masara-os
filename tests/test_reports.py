@@ -13,12 +13,11 @@ import zipfile
 from datetime import timedelta
 from decimal import Decimal
 from xml.etree import ElementTree
-import pytest
 from fastapi.testclient import TestClient
 from backend.config import ORIGIN, PREFIX
 from backend.crm import today
 from backend.main import app
-from test_billing import B, QUOTE_LINES, bank_id, issued_quote, ledger_totals, line, quote_body  # noqa: F401
+from test_billing import B, QUOTE_LINES, bank_id, issued_quote, ledger_totals, line  # noqa: F401
 from test_finance import books, client_and_project  # noqa: F401
 
 R = PREFIX + "/reports"

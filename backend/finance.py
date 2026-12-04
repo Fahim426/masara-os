@@ -7,11 +7,10 @@ re-checked inside the write transaction after taking the finance lock.
 """
 
 import hashlib
-import re
 from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import func, or_, select, text
@@ -20,7 +19,6 @@ from sqlalchemy.orm import Session
 from migrations.runtime_v6 import (
     accounts,
     categories,
-    clients,
     counterparties,
     entries,
     events,
@@ -33,7 +31,6 @@ from migrations.runtime_v6 import (
     periods,
     prepaid,
     projects,
-    renewal_reminders,
     request_events,
     settlements,
     statements,
@@ -42,7 +39,7 @@ from migrations.runtime_v6 import (
 )
 from .config import PREFIX, engine
 from .crm import command, csv_response, fail, insert, now, out, rows, today
-from .schema import seat, users
+from .schema import users
 from .security import COOKIE, identity, record
 from . import finance_models as fm
 from . import ledger as L

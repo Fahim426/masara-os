@@ -227,7 +227,7 @@ test("finance founder: post, reverse, approve requests, reconcile and report in 
   await expect(page.getByRole("row").filter({ hasText: "STMT-" + stamp }).getByText("Finalized")).toBeVisible();
   await pair(page, "cash-and-bank");
 
-  // 8. Statements reconcile to the journals (worked example in docs/archive/reports/PHASE_4_COMPLETION.md).
+  // 8. Statements reconcile to the journals.
   // Income 5,000 − expenses (250 + 40 − 40 + 120) = net profit 4,630.
   await page.clock.setFixedTime(new Date(today() + "T00:01:00+04:00"));
   await page.goto("/admin/accounts?view=reports&report=profit-and-loss");

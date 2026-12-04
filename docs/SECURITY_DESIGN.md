@@ -56,7 +56,7 @@ Password changes run through the `change_password` DEFINER procedure (the runtim
 
 ## Phase 7 addendum
 
-Supersedes the 12-character rule above. Full register and evidence: [consolidated remediation report](CONSOLIDATED_REMEDIATION_REPORT.md).
+Supersedes the 12-character rule above.
 
 - **Identities.** `auth_<env>` handles sign-in, sessions, credentials and two-factor state. `runtime_<env>` cannot read password hashes or MFA secrets, cannot create or change sessions (it refreshes activity through `touch_session`), and cannot delete documents. `post_entry`, `close_period` and the settlement trigger accept only the current finance-seat holder.
 - **Activation.** A founder on the shared initial password can only use `/me`, password change, reauth and logout. Every other route returns 403 with `X-Account-State: activation`. Custodian activation and recovery codes (`python -m backend.recovery`) are single use, expire after 20 minutes and are bound to the credential epoch, so any credential change voids them.

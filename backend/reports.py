@@ -8,7 +8,7 @@ joins and presents them; it never posts. A report is a dict::
      sections: [{title, header, rows, numeric}], notes: [...]}
 
 Amounts are plain decimal strings in AED. Dates are Asia/Dubai calendar dates.
-Distinctions the reports keep (see docs/archive/reports/PHASE_6_COMPLETION.md):
+Distinctions the reports keep:
 
 * Pipeline estimates are lead values; project budgets are planning figures; both are never revenue.
 * Invoiced is billed, including advances; recognized revenue is the ledger's income accounts;
@@ -25,7 +25,7 @@ import zipfile
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from xml.sax.saxutils import escape
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Response
 from fastapi.encoders import jsonable_encoder
 from sqlalchemy import and_, func, or_, select
 from migrations.runtime_v7 import (
@@ -48,7 +48,7 @@ from migrations.runtime_v7 import (
     updates,
 )
 from .config import PREFIX
-from .crm import csv_response, fail, now, out, safe_cell, today
+from .crm import fail, now, out, safe_cell, today
 from .schema import users
 from .security import record
 from . import billing as B

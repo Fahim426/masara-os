@@ -1,6 +1,6 @@
 # MASARA OS project rules
 
-MASARA OS is Masara AI's private, single-company ERP. Phases 1 to 3 are approved. Phase 4 is approved locally. Phases 5 and 6 (quotations, invoices, payments, reports and integration) and the final refinements before Phase 7 ([report](docs/FINAL_REFINEMENTS_REPORT.md)) are implemented locally and awaiting founder review. See the [local runbook](README.md), [project status](PROJECT_STATUS.md) and the phase reports ([Phase 1](docs/archive/reports/PHASE_1_COMPLETION.md), [Phase 2](docs/archive/reports/PHASE_2_COMPLETION.md), [Phase 3](docs/archive/reports/PHASE_3_COMPLETION.md), [Phase 4](docs/archive/reports/PHASE_4_COMPLETION.md), [Phase 5](docs/archive/reports/PHASE_5_COMPLETION.md), [Phase 6](docs/archive/reports/PHASE_6_COMPLETION.md)) for the running system. The [product requirements](docs/PRODUCT_REQUIREMENTS.md) and [phase gates](docs/IMPLEMENTATION_ROADMAP.md) describe the wider design. Later phases and production require separate authorization.
+MASARA OS is Masara AI's private, single-company ERP. Use the [local runbook](README.md) to operate it and [project status](PROJECT_STATUS.md) for approvals, verification history and outstanding decisions. Further phases and production require separate authorization.
 
 ## Boundaries
 
@@ -23,7 +23,7 @@ MASARA OS is Masara AI's private, single-company ERP. Phases 1 to 3 are approved
 - Use original assets from the nested `masara-ai-brand-kit-reference` directory, with its documented logo sizes, clear space, typography and colors. Keep master assets read-only. Reuse shared accessible components and the full-height dark sidebar shell and business-overview dashboard composition in [UI/UX design](docs/UI_UX_DESIGN.md). Provide both themes, responsive layouts and loading/empty/error/success states. Label demonstration data and planned features; never present a planned control as working.
 - Follow [database design](docs/DATABASE_DESIGN.md), [accounting rules](docs/ACCOUNTING_DESIGN.md), [permission matrix](docs/RBAC_MATRIX.md) and [API contract](docs/API_DESIGN.md) together. When an approved change alters an invariant, update all affected specifications, migrations and verification cases in that change.
 - Exercise financial and concurrency behavior on actual InnoDB. Use Pytest, Vitest and Playwright at their planned boundaries. Validate PDF/XLSX amounts and branding, negative permission cases, public-route isolation and recovery before release. Keep dated approval and test evidence for each phase.
-- Escalate unresolved business choices to the named decision owner in the requirements. Never infer tax registration, hosting capabilities, finance-holder identity or font licensing from a mockup or filename.
+- Escalate unresolved business choices to the decision owners in PROJECT_STATUS.md. Never infer tax registration, hosting capabilities, finance-holder identity or font licensing from a mockup or filename.
 
 ## Founder decisions for local Phase 2
 

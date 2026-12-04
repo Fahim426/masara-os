@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, FilePlus2, Plus, Search, Trash2 } from "lucide-react";
 import { useShell } from "../shell/Shell";
 import { navigate, useLocation } from "../shell/router";
@@ -1043,5 +1043,3 @@ function CreditUseDialog({ d, mode, onClose, onDone }: { d: DocDetail; mode: "ap
     </Modal>
   );
 }
-
-export type { ReactNode };

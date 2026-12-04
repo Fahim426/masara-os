@@ -43,7 +43,7 @@ from migrations.runtime_v7 import (
     payments,
     projects,
 )
-from .config import DOCUMENTS, LOCAL, PREFIX, PRODUCTION, engine
+from .config import DOCUMENTS, PREFIX, PRODUCTION, engine
 from .crm import event as crm_event, fail, insert, now, out, today, touch
 from .schema import users
 from .security import COOKIE, identity, record

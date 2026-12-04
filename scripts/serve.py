@@ -1,6 +1,5 @@
 """Local HTTPS server with workspace-owned graceful stop signal."""
 
-import os
 import sys
 import threading
 import time

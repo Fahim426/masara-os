@@ -6,7 +6,7 @@ import io
 import re
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from urllib.parse import urlsplit, unquote, quote
+from urllib.parse import urlsplit, quote
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
@@ -1097,7 +1097,7 @@ def activity_rows(db, *cond, limit=8, offset=0):
 
 
 def overview(db, uid, days=30):
-    """CRM metrics computed from MySQL. Definitions: docs/archive/reports/PHASE_2_COMPLETION.md.
+    """CRM metrics computed from MySQL. See the metric definitions in docs/API_DESIGN.md.
 
     Estimated pipeline value is an opportunity estimate. It is never revenue.
     """

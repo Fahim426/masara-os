@@ -1,54 +1,35 @@
-# MASARA OS · Project status
+# MASARA OS project status
 
-**Updated 4 December 2026. Release corrections are ready for founder review. Production remains NO-GO.**
+**4 December 2026. Local founder review is pending. Production remains NO-GO.**
 
-| Phase | State | Evidence |
-|---|---|---|
-| 0 · Architecture | Complete | [Planning pack](docs/PRODUCT_REQUIREMENTS.md) |
-| 1 · Private foundation | Complete | [Phase 1 report](docs/archive/reports/PHASE_1_COMPLETION.md) |
-| 2 · CRM, sales and redesigned shell | Complete and verified | [Phase 2 report](docs/archive/reports/PHASE_2_COMPLETION.md) |
-| 3 · Projects and team management | Complete, verified and approved (checkpoint ed86407) | [Phase 3 report](docs/archive/reports/PHASE_3_COMPLETION.md) |
-| 4 · Accounting, expenses, subscriptions and renewals | Complete, verified and approved locally (checkpoint de65771) | [Phase 4 report](docs/archive/reports/PHASE_4_COMPLETION.md) |
-| 5 · Quotations, invoices and payments | Complete and verified locally · awaiting founder review | [Phase 5 report](docs/archive/reports/PHASE_5_COMPLETION.md) |
-| 6 · Reports and system integration | Complete and verified locally · awaiting founder review | [Phase 6 report](docs/archive/reports/PHASE_6_COMPLETION.md) |
-| Final refinements before Phase 7 | Complete and verified locally · awaiting founder review | [Refinements report](docs/FINAL_REFINEMENTS_REPORT.md) |
-| Pre-production cleanup | Complete and verified locally · awaiting founder review | [Cleanup report](docs/CLEANUP_REPORT.md) |
-| 7 · Security and financial-integrity remediation | Implemented locally. Subsequent verification and corrections are recorded below. | [Consolidated remediation report](docs/CONSOLIDATED_REMEDIATION_REPORT.md) |
-| 7b · Rule remediation after [final verification](docs/FINAL_VERIFICATION_REPORT.md) | Reviewed at 8553769. The findings and their corrections are recorded below. | [Rule remediation report](docs/RULE_REMEDIATION_REPORT.md) |
-| Remaining release blockers | Nine failures, ten locally actionable partial findings and Dubai report dates corrected locally. Awaiting founder review. | [Release corrections](docs/RELEASE_CORRECTIONS_REPORT.md) |
+| Checkpoint | Status |
+|---|---|
+| Foundation, CRM and project delivery | Phases 1 through 3 approved. Phase 3 checkpoint ed86407. |
+| Accounting, expenses and renewals | Phase 4 approved locally at de65771. |
+| Quotations, billing, reporting and integration | Phases 5 and 6 implemented at 75bdb80. Founder review pending. |
+| Final refinements | Implemented at c611e6f. Founder review pending. |
+| Security and financial integrity | Phase 7 checkpoint c719108, rule remediation 8553769, release corrections dedf9db. Migration 0012 installed in both local schemas. |
 
-## Last checkpoint
+## Verification history
 
-**Correct remaining local release blockers** follows the [independent review of 8553769](docs/RULE_VERIFICATION_REPORT.md). Migration 0012 is installed in both local schemas. Prior migration files and existing business records were preserved.
+The release-correction run passed 170 backend, 23 frontend and 15 browser tests across seven specs. The independent 4 December review at dedf9db reran 38 targeted tests and found no remaining software blocker among the 19 findings reviewed. Historical phase reports, audit details, worked reconciliations and visual evidence are available in Git at 05181abf under `docs/`.
 
-- The verified pre-change backup is `masara-pre-release-corrections-20261204-055023.backup`. The populated test restore balanced at AED 5,700.00 on each side and verified both issued PDFs on a second local MySQL instance.
-- The corrected workflows were checked against real InnoDB, including backdated operations, reversals, concurrent changes and Dubai midnight. A synthetic production-profile rehearsal passed preflight only after all four founders enrolled MFA and the finance founder approved the opening reconciliation.
-- The actual workspace remains blocked for production. The correction report records test results, outstanding sign-offs and hosting evidence. [Release corrections report](docs/RELEASE_CORRECTIONS_REPORT.md)
-
-**UI polish (4 Dec 2026):** shared styles only (`frontend/src/app.css` table density, row hover, edge padding; `style.css` base line-height). No backend, API, security or schema change. Removed ignored Python caches and Playwright results. Lint, build and Vitest pass; browser suites not re-run.
+The verified archive `masara-pre-release-corrections-20261204-055023.backup` is in `.local/backups`. The populated restore on a second MySQL instance verified both issued PDFs and balanced at AED 5,700.00 per side. A synthetic production rehearsal passed preflight after all four MFA enrolments and finance approval of the opening reconciliation. The 4 December UI polish passed lint, build and Vitest.
 
 **Demo cleanup (4 Dec 2026):** encrypted backup `masara-before-demo-cleanup-20261204-164723.backup` taken first. The only demo data was six "(sample)" CRM leads with their follow-ups and events. They were archived through the application path (leads archived, follow-ups closed, `lead.archived` events appended) rather than hard-deleted, because the runtime role has no DELETE and events are append-only. Founders, passwords, MFA, audit history and the empty books (AED 0.00) are untouched. No code, security or schema change. Two orphan PDFs remain in `.local/documents/development` (no matching document rows) for owner review.
 
-## History
+The 4 December repository cleanup passed TypeScript, ESLint, the Vite production build and 23 Vitest tests. On disposable InnoDB instances, 167 backend tests passed on the first run and the three PDF tests passed with Edge available. Fourteen of 15 Playwright cases passed on the first run. The project creation heading timed out once, then both project cases passed on retry. All six synthetic PDF proofs rendered.
 
-Rule remediation was checkpointed at 8553769 after the Phase 7 checkpoint c719108. The independent review above reopened nine failures and ten partial findings.
+## Production gates and decision owners
 
-Phases 1 to 4 were approved at checkpoints ed86407 (Phase 3) and de65771 (Phase 4); Phases 5 and 6 at 75bdb80; final refinements at c611e6f. Each phase's evidence, worked AED reconciliations and limitations are in `docs/archive/reports`. Backups taken before each migration are in `.local/backups`.
+- Founders own individual activation, MFA, finance-seat custody and succession, employee visibility, self-claim policy and workflow acceptance. The brand owner signs off document proofs, language and accessibility.
+- The finance founder and accountant must confirm statutory details, tax treatment (the implemented opening review accepts `no_vat_charged`), fiscal year, recognition policy, cutover, numbering and reconciled openings.
+- The hosting and website owners must verify route ownership, public scripts and service-worker scope. Founders must accept the shared-origin risk.
+- Operations must verify MySQL file ACLs, a supported host and database, working scanner, renderer isolation and limits, off-host audit retention and alerts, capacity, release baseline and dependency attestation. Founders and operations own retention, separate off-host backup/key custody and a measured restore drill. See the [deployment and recovery procedure](docs/DEPLOYMENT_PLAN.md).
 
-## Operating notes
+## Maintenance notes
 
-- The private files in `.local/private` are readable by the workspace account. Commands that touch them may need to run outside the agent sandbox.
-- **Starting the development API:**
-  - Use `scripts/start.ps1`.
-  - Alternatively, set `MASARA_ENV=development` and run `scripts/serve.py`. To stop it, create the file `.local/development.stop`.
-  - `scripts/local.py migrate` upgrades both schemas and reapplies grants without resetting the private-folder ACL. It sets `log_bin_trust_function_creators` on the dedicated instance so the migration account can create the finance triggers.
-- **The test server serves `frontend/dist`.** Run `npm run build` before browser tests after editing UI sources.
-- **Running one browser spec:** run `scripts/browser_tests.py <spec>` from `frontend`. The runner empties the finance tables of the **test** schema first (`tests/ledger_reset.py` refuses any other schema), so `finance.spec.ts` sees deterministic FN numbers. The runner empties the books before every spec file, so specs are independent. Captures go to `.local/screenshots` (ignored); set `MASARA_SHOTS` to keep a set.
 - **Tailwind class names:** Tailwind 4 turns class names into utilities. Avoid names such as `row-2`, `ring` or `block`. A unit test guards this.
 - **Form labels in tests:** React writes a textarea's value as text inside its label, so locate textareas and selects by role and name rather than `getByLabel`.
 
 - **Finance UI timing:** forms default the bank account and subscription category once the chart loads, and finance views never render another view's data while loading. Keep that pattern when adding views.
-
-## Next
-
-Founder review of this checkpoint, Phases 5 and 6, and the final refinements. Before production, each founder needs individual activation and MFA. The accountant and finance founder must confirm the statutory profile, tax policy, cutover and reconciled openings. Hosting and the website owner must supply the outstanding operating evidence. Deployment requires separate authorization. [Open requirements](docs/RELEASE_CORRECTIONS_REPORT.md#external-requirements)

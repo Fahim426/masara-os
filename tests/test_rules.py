@@ -1,11 +1,10 @@
-"""Rule-level regressions for the independent verification (docs/FINAL_VERIFICATION_REPORT.md).
+"""Rule-level regressions for the independent verification.
 
 Each test exercises the business rule or security boundary itself, including the counterexample
 the verifier used, edge cases, reversals and interactions between modules.
 """
 
 import hashlib
-import json
 from datetime import timedelta
 from decimal import Decimal
 
@@ -19,7 +18,7 @@ from backend.crm import today
 from backend.schema import sessions, users
 from backend.security import COOKIE, DEVICE, digest, now, recovery_digest, seal_secret, totp
 from conftest import admin_db, client, accounts, sign_in  # noqa: F401
-from test_finance import F, Founder, books, build_golden, client_and_project, cover_statement  # noqa: F401
+from test_finance import F, books, build_golden, client_and_project, cover_statement  # noqa: F401
 from test_phase7 import B, accepted_quote, line, owed, personal_claim
 
 D = Decimal

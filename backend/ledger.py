@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from sqlalchemy import and_, case, func, literal, or_, select, text, union_all
+from sqlalchemy import case, func, or_, select, text, union_all
 from sqlalchemy.exc import DBAPIError
 from migrations.runtime_v6 import (
     accounts,

@@ -84,7 +84,7 @@ def report():
 
 
 def main():
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "samples"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / ".local" / "sample-pdfs"
     out.mkdir(parents=True, exist_ok=True)
     for name, snap in [("quotation", quotation()), ("invoice", invoice()), ("receipt", receipt()), ("credit-note", credit_note()), ("long-quotation", long_quotation())]:
         html = docrender.render_html(snap)

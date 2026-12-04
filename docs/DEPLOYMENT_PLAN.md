@@ -64,7 +64,7 @@ On route regression revert only the ERP edge change and verify public baselines.
 3. **Statutory values.** The accountant-approved tax-policy reference and the cutover date are recorded in the company profile. Normal startup and ordinary posting additionally require the statutory profile, four activated MFA-enabled founders and a current opening reconciliation review. The restricted onboarding mode and its approval command are documented in the local runbook.
 4. **Host baseline.** A malware scanner is installed. MySQL runs on a supported release, re-verified with the full suite and restore drill. Node, Python and Edge or Chromium are patched. MySQL and the API run as a dedicated service account named in `MASARA_SERVICE_ACCOUNT`, and `scripts/local.py harden` has been run.
 5. **Backups.** `scripts/backup.py` is scheduled, with the archives and `backup.key` copied off-host under separate custody. `scripts/restore_check.py` is rehearsed and its timings recorded.
-6. **Shared origin.** The founders and the website owner accept the residual risk in the [remediation report](CONSOLIDATED_REMEDIATION_REPORT.md#residual-shared-origin-risk) and enforce on masaraai.com:
+6. **Shared origin.** The founders and the website owner accept the residual risk that public-site scripts can act with a signed-in founder's same-origin authority and that a root-scoped service worker can intercept ERP navigation. The website owner enforces the following controls on masaraai.com.
    - no third-party scripts
    - no service worker
    - a strict CSP
