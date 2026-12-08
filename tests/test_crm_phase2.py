@@ -79,10 +79,14 @@ def test_metrics_match_records(workspace):  # noqa: F811
         "3000.30"
     )
     assert any(r["name"] == "Budget withdrawn" for r in final["lost_reasons"])
-    # Estimated pipeline is never reported as revenue on the dashboard.
+    # Estimated pipeline is never reported as revenue on the dashboard. An open estimate of its own
+    # keeps the pipeline non-zero, so the check also holds on a freshly initialized (empty) schema.
+    w("leads", {"name": "Metric fixture open", "value": "750.00", "source": "Metric test"})
+    current = c.get(C + "overview?days=7").json()
+    assert Decimal(current["pipeline_value"]) > 0
     dash = c.get(PREFIX + "/dashboard?days=7").json()
-    assert dash["demo"] is False and dash["revenue"] != final["pipeline_value"]
-    assert dash["crm"]["pipeline_value"] == final["pipeline_value"]
+    assert dash["demo"] is False and dash["revenue"] != current["pipeline_value"]
+    assert dash["crm"]["pipeline_value"] == current["pipeline_value"]
     # Stage history is structured and ordered.
     timeline = c.get(C + f"leads/{ids[1]}").json()["timeline"]
     stage = [e for e in timeline if e["kind"] == "stage.changed"][0]
