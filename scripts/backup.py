@@ -45,6 +45,11 @@ def mysql_bin(name):
         return found
     exe = os.getenv("MASARA_MYSQLD")
     base = pathlib.Path(exe).parent if exe else pathlib.Path(r"C:\Program Files\MySQL\MySQL Server 8.0\bin")
+    if not exe and os.name != "nt":  # keg-only Homebrew and the Oracle macOS installer are not on PATH
+        for brewed in ("/opt/homebrew/opt/mysql@8.0/bin", "/usr/local/opt/mysql@8.0/bin", "/usr/local/mysql/bin"):
+            if (pathlib.Path(brewed) / name).exists():
+                base = pathlib.Path(brewed)
+                break
     path = base / (name + (".exe" if os.name == "nt" else ""))
     if not path.exists():
         raise SystemExit(f"{name} not found")

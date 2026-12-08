@@ -125,14 +125,30 @@ def db_connect(config):
     return conn
 
 
+def find_mysqld():
+    """MASARA_MYSQLD, then PATH, then the usual Windows, Homebrew and Oracle installer locations."""
+    if os.getenv("MASARA_MYSQLD"):
+        return os.environ["MASARA_MYSQLD"]
+    found = shutil.which("mysqld")
+    if found:
+        return found
+    fallback = r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe"
+    for path in (
+        "/opt/homebrew/opt/mysql@8.0/bin/mysqld",  # Apple silicon Homebrew (keg-only)
+        "/usr/local/opt/mysql@8.0/bin/mysqld",  # Intel Homebrew (keg-only)
+        "/usr/local/mysql/bin/mysqld",  # Oracle macOS installer
+        "/usr/sbin/mysqld",
+        fallback,
+    ):
+        if Path(path).exists():
+            return path
+    return fallback
+
+
 def ensure_mysql(config):
     if socket.socket().connect_ex(("127.0.0.1", 33317)) == 0:
         return db_connect(config)
-    exe = (
-        os.getenv("MASARA_MYSQLD")
-        or shutil.which("mysqld")
-        or r"C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqld.exe"
-    )
+    exe = find_mysqld()
     base = [exe, "--no-defaults", "--datadir=" + str(DATA)]
     if not (DATA / "mysql").is_dir():
         cmd(base + ["--initialize-insecure"])
@@ -152,7 +168,8 @@ def ensure_mysql(config):
             ],
             stdout=log,
             stderr=log,
-            creationflags=HIDDEN,
+            # Windows: no console window. Elsewhere: own session, so closing the terminal does not stop MySQL.
+            **({"creationflags": HIDDEN} if os.name == "nt" else {"start_new_session": True}),
         )
     for _ in range(100):
         try:

@@ -1,6 +1,6 @@
 # MASARA OS · Local founder workspace
 
-Open **[the local login](https://127.0.0.1:8443/admin/login)** on this Windows machine. The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in with one of the four founder accounts below. They share one initial password, kept in `.local/private/founder-initial-password.txt` (restricted to the Windows account running setup and excluded from source control). Each founder activates through an individual custodian-issued code. The shared password opens no session. Browser automation uses a separate set of synthetic accounts that exist only in the test schema.
+Open **[the local login](https://127.0.0.1:8443/admin/login)** on this machine (Windows, macOS or Linux). The dashboard reads live local CRM records. Project, task and finance figures are live: finance comes from posted journals, and the development books start empty (AED 0.00) until the finance founder posts opening balances. Sign in with one of the four founder accounts below. They share one password, kept in `.local/private/founder-initial-password.txt` (restricted to the account running setup and excluded from source control). For the current local phase the custodian applied it with `scripts/set_founder_password.py`, so it signs each founder in directly; change it in **Settings** whenever you like. A fresh installation still seeds the founders in the activation-required state until that script is run. MFA is not enrolled, so the production preflight stays blocked. Browser automation uses a separate set of synthetic accounts that exist only in the test schema.
 
 | Account | Designation | Authority |
 |---|---|---|
@@ -41,6 +41,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start.ps1
 
 Rebuild with `npm.cmd run build` in `frontend` after editing UI sources. The HTTPS service serves the build at `/admin/*` and the API at `/api/erp/v1/*`. No public-site files or proxy rules are needed for local use.
 
+## Set up, start and stop on macOS or Linux
+
+Install the tools once (macOS: `brew install uv node mysql@8.0`; Linux: your package manager's uv, Node 24 and MySQL 8.0). Setup finds keg-only Homebrew MySQL, the Oracle macOS installer and `/usr/sbin/mysqld` automatically; otherwise set `MASARA_MYSQLD`. Everywhere this README shows `.venv\Scripts\python.exe`, use `.venv/bin/python`, and `npm` instead of `npm.cmd`.
+
+```bash
+uv venv --python 3.12 .venv
+uv pip sync --python .venv/bin/python requirements.txt
+(cd frontend && npm ci && npm run build)
+scripts/start.sh
+scripts/stop.sh
+```
+
+The private MySQL instance runs in its own session, so closing the terminal does not stop it; use `scripts/stop.sh`. `.local/private` is restricted with `chmod 700`. Browser tests and PDF rendering use Playwright's Chromium (Edge stays the default on Windows): run `npx playwright install chromium` once in `frontend`, or set `MASARA_BROWSER_CHANNEL=chrome` to use installed Chrome. File uploads need ClamAV (`brew install clamav`) or a `MASARA_SCANNER` command; without one, uploads are refused.
+
 ## Database, configuration and migration
 
 Private MySQL listens on `127.0.0.1:33317`. The development and test schemas are `masara_phase1_development` and `masara_phase1_test`. Each has distinct runtime and migration credentials. Configuration rejects other environment names, takes no external database URL and fixes the host and port. Runtime credentials can read user metadata and append audit events. They cannot update user privileges, change the finance seat or alter audit history.
@@ -70,7 +84,7 @@ The command prints the private handoff file path. Give its contents only to that
 
 ## Verify locally
 
-Run these after initial setup with the dedicated MySQL instance running. Browser tests start and stop their own HTTPS server on port 8444. Keep backend and browser suites sequential because both manage isolated test fixtures. To run one browser spec, pass Playwright arguments through the runner from `frontend`, for example `..\.venv\Scripts\python.exe ..\scripts\browser_tests.py crm.spec`.
+Run these after initial setup with the dedicated MySQL instance running. Browser tests start and stop their own HTTPS server on port 8444. Keep backend and browser suites sequential because both manage isolated test fixtures. To run one browser spec, pass Playwright arguments through the runner from `frontend`, for example `npm run e2e -- crm.spec`.
 
 ```powershell
 .venv\Scripts\python.exe -m pytest -q
@@ -93,6 +107,7 @@ For PDF proofing, run `.venv\Scripts\python.exe scripts/sample_documents.py`. It
 .venv\Scripts\python.exe scripts/restore_check.py --env development   # isolated restore drill with reconciliation
 $env:MASARA_ENV = 'development'
 .venv\Scripts\python.exe scripts/onboard_founders.py        # idempotent: four founders, retire the rest, seat = Shahin
+.venv\Scripts\python.exe scripts/set_founder_password.py    # development only: apply the shared password file to all four founders, direct sign-in
 .venv\Scripts\python.exe scripts/verify_founders.py         # live login and permission check against https://127.0.0.1:8443
 .venv\Scripts\python.exe -m backend.recovery --activate shahin@masaraai.com   # individual activation code (private file)
 .venv\Scripts\python.exe -m backend.recovery fahim@masaraai.com              # recovery code; --reset-mfa clears an authenticator

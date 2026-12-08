@@ -40,7 +40,7 @@ def main():
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=log,
-            creationflags=subprocess.CREATE_NO_WINDOW,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     try:
         wait_for(8444)
