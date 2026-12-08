@@ -4,11 +4,11 @@
 
 | Checkpoint | Status |
 |---|---|
-| Foundation, CRM and project delivery | Phases 1 through 3 approved. Phase 3 checkpoint ed86407. |
-| Accounting, expenses and renewals | Phase 4 approved locally at de65771. |
-| Quotations, billing, reporting and integration | Phases 5 and 6 implemented at 75bdb80. Founder review pending. |
-| Final refinements | Implemented at c611e6f. Founder review pending. |
-| Security and financial integrity | Phase 7 checkpoint c719108, rule remediation 8553769, release corrections dedf9db. Migration 0012 installed in both local schemas. |
+| Foundation, CRM and project delivery | Phases 1 through 3 approved. Phase 3 checkpoint bcbc955. |
+| Accounting, expenses and renewals | Phase 4 approved locally at 79c1e16. |
+| Quotations, billing, reporting and integration | Phases 5 and 6 implemented at e6654e5. Founder review pending. |
+| Final refinements | Implemented at 0813be1. Founder review pending. |
+| Security and financial integrity | Phase 7 checkpoint 552d67f, rule remediation 44eed36, release corrections f2cc65f. Migration 0012 installed in both local schemas. |
 
 ## Verification history
 
@@ -20,7 +20,7 @@
 - After-change archive `.local/backups/masara-after-clean-initialization-20261205-103757.backup` also passed an isolated restore drill: 213 identity/configuration/security rows, no journal lines, AED 0.00. Authentication probes appended ordinary audit events and rate-limit records.
 - Existing access readiness is preserved: Shahin, Abner and Hafiz still require activation; no founder has MFA enrolled. Individual successful password/MFA sign-ins were not performed. Production remains NO-GO under the existing gates.
 
-The release-correction run passed 170 backend, 23 frontend and 15 browser tests across seven specs. The independent 4 December review at dedf9db reran 38 targeted tests and found no remaining software blocker among the 19 findings reviewed. Historical phase reports, audit details, worked reconciliations, sample PDFs and screenshots were removed from the repository and its history on 8 December 2026 so a fresh clone carries no test material. The pre-rewrite history is kept privately in `.local/backups/masara-os-git-history-before-rewrite-20261208.bundle`. Fresh installations no longer seed sample CRM leads.
+The release-correction run passed 170 backend, 23 frontend and 15 browser tests across seven specs. The independent 4 December review at f2cc65f reran 38 targeted tests and found no remaining software blocker among the 19 findings reviewed. Historical phase reports, audit details, worked reconciliations, sample PDFs and screenshots were removed from the repository and its history on 8 December 2026 so a fresh clone carries no test material. The pre-rewrite history is kept privately in `.local/backups/masara-os-git-history-before-rewrite-20261208.bundle`. Fresh installations no longer seed sample CRM leads.
 
 The verified archive `masara-pre-release-corrections-20261204-055023.backup` is in `.local/backups`. The populated restore on a second MySQL instance verified both issued PDFs and balanced at AED 5,700.00 per side. A synthetic production rehearsal passed preflight after all four MFA enrolments and finance approval of the opening reconciliation. The 4 December UI polish passed lint, build and Vitest.
 
